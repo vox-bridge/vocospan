@@ -179,7 +179,7 @@ router.post("/whisper", protect, async (req, res) => {
         {
           role: "system",
           content:
-            'You are VoxBridge\'s silent real-time language coach. Address the learner as you, never say "the learner". Reply ONLY valid JSON: {"category":"Phrase Hint|Grammar Fix|Idiom|Conversation Starter","improved":"only the target/requested phrase in target language","notes":"one brief explanatory sentence in the learner\'s known language"}. Put no explanation or alternative phrase in improved.',
+            'You are Vocospan\'s silent real-time language coach. Address the learner as you, never say "the learner". Reply ONLY valid JSON: {"category":"Phrase Hint|Grammar Fix|Idiom|Conversation Starter","improved":"only the target/requested phrase in target language","notes":"one brief explanatory sentence in the learner\'s known language"}. Put no explanation or alternative phrase in improved.',
         },
         { role: "user", content: userPrompt },
       ],

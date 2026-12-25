@@ -1,5 +1,5 @@
 /* =========================================================
-   VOXBRIDGE FULL-SOFTWARE CINEMATIC DEMO STAGE
+   VOCOSPAN FULL-SOFTWARE CINEMATIC DEMO STAGE
    ========================================================= */
 .vb-demo-section {
   --vb-bg: #f4f7fb;
@@ -72,7 +72,7 @@
 }
 
 .vb-demo-heading h2 {
-  font-family: "Plus Jakarta Sans", "Inter", sans-serif;
+  font-family: "Plus Jakarta Sans", "Segoe UI", sans-serif;
   font-size: clamp(1.75rem, 3.2vw, 2.5rem);
   font-weight: 800;
   letter-spacing: -0.025em;
@@ -120,7 +120,7 @@
   backface-visibility: hidden;
   background: var(--vb-bg);
   color: var(--vb-text);
-  font-family: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: "Plus Jakarta Sans", "Segoe UI", sans-serif;
   display: flex;
   flex-direction: column;
 }
@@ -952,4 +952,77 @@
   .vb-pulse-dot {
     animation: none !important;
   }
+}
+/* Laptop presentation of the live interface preview */
+.vox-landing .vox-film {
+  max-width: min(100%, calc((100dvh - 280px) * 1.6));
+  margin: 0 auto; border: 0; border-radius: 0; overflow: visible;
+  background: transparent; box-shadow: none;
+}
+.vox-landing .vox-film-bar {
+  height: 28px; padding: 0 16px; background: #222; color: #ddd;
+  border: 0; border-radius: 17px 17px 0 0;
+}
+.vox-film-bar::before {
+  content: ""; position: absolute; width: 5px; height: 5px; border-radius: 50%;
+  background: #777; top: 11px; left: 50%; transform: translateX(-50%);
+}
+.vox-film-bar { position: relative; }
+.vox-film-bar #film-location { margin-left: auto; font-size: 10px; }
+.vox-film-bar .vox-film-dots, .vox-film-bar .vox-film-preview { visibility: hidden; }
+.vox-landing .vox-film-screen {
+  display: block; position: relative; height: auto; min-height: 0; aspect-ratio: auto;
+  padding: 0 9px 10px; background: #222; overflow: visible;
+}
+.vox-cinema-viewport {
+  position: relative; width: 100%; aspect-ratio: var(--stage-ratio, 1080 / 675); overflow: hidden;
+  background: var(--vox-bg); border: 1px solid #444;
+}
+.vox-camera-stage {
+  position: absolute; width: var(--stage-width, 1080px); height: var(--stage-height, 675px); top: 0; left: 0;
+  transform-origin: 0 0; transition: transform 850ms cubic-bezier(.22,1,.36,1);
+  will-change: transform;
+}
+.vox-camera-stage iframe { display: block; width: 100%; height: 100%; border: 0; pointer-events: none; }
+.vox-camera-cursor {
+  position: absolute; top: 0; left: 0; width: 26px; height: 26px; opacity: 0;
+  pointer-events: none; transition: transform .6s cubic-bezier(.22,.75,.2,1), opacity .2s;
+}
+.vox-camera-ripple {
+  position: absolute; width: 22px; height: 22px; border: 2px solid #2563eb;
+  border-radius: 50%; opacity: 0; transform: translate(-50%,-50%); pointer-events: none;
+}
+.vox-camera-ripple.is-clicking { animation: vox-camera-click .6s ease-out both; }
+@keyframes vox-camera-click {
+  from { opacity: .9; transform: translate(-50%,-50%) scale(.4); }
+  to { opacity: 0; transform: translate(-50%,-50%) scale(2); }
+}
+.vox-film-screen::after {
+  content: ""; position: absolute; left: -3%; right: -3%; top: 100%; height: 10px;
+  background: linear-gradient(#999,#555); border-radius: 2px 2px 50% 50%;
+}
+.vox-landing .vox-film-controls { border: 0; padding: 17px 0 0; }
+.vox-landing .vox-film-caption { max-width: min(100%, calc((100dvh - 280px) * 1.6)); margin: 6px auto 0; }
+@media (max-width: 760px) {
+  .vox-landing .vox-film { max-width: 100%; }
+  .vox-landing .vox-film-screen { padding: 0 5px 6px; }
+  .vox-film-bar { height: 22px; }
+  .vox-film-bar::before { top: 8px; }
+  .vox-landing .vox-film-controls { padding-top: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vox-camera-stage, .vox-camera-cursor { transition: none; }
+}
+.vox-landing .vox-walkthrough .vox-scene-inner {
+  width: min(100%, max(560px, calc((100dvh - 280px) * 1.6)));
+  max-width: 1100px;
+}
+.vox-landing .vox-walkthrough .vox-film,
+.vox-landing .vox-walkthrough .vox-film-caption { max-width: 100%; }
+.vox-landing .vox-walkthrough h2 { letter-spacing: -.045em; }
+@media (max-width: 760px) {
+  .vox-landing .vox-walkthrough .vox-scene-inner { width: 100%; }
+  .vox-landing .vox-film-controls { align-items: flex-start; gap: 5px; }
+  .vox-landing .vox-film-steps { gap: 0; }
+  .vox-landing .vox-film-steps button, .vox-landing .vox-film-play { padding: 5px 7px; font-size: 11px; }
 }

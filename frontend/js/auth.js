@@ -134,7 +134,6 @@ window.switchAuthTab = function (mode) {
   const loginForm = document.getElementById("loginForm");
   const registerForm = document.getElementById("registerForm");
   const heading = document.getElementById("authHeading");
-  const subtitle = document.getElementById("authSubtitle");
 
   const activeTab = "py-2 px-3 rounded-lg text-xs font-semibold bg-surface-container text-on-surface shadow-sm transition-all cursor-pointer";
   const inactiveTab = "py-2 px-3 rounded-lg text-xs font-semibold text-on-surface-variant hover:text-on-surface transition-all cursor-pointer";
@@ -148,11 +147,6 @@ window.switchAuthTab = function (mode) {
     registerForm.classList.toggle("hidden", !isRegister);
   }
   if (heading) heading.innerText = isRegister ? "Create your account" : "Welcome back";
-  if (subtitle) {
-    subtitle.innerText = isRegister
-      ? "Set your languages and time zone to start matching in minutes."
-      : "Sign in to book speaking slots and join live voice rooms.";
-  }
 };
 
 window.togglePasswordVisibility = function (inputId, iconId) {

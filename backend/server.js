@@ -56,7 +56,7 @@ app.use(cookieParser());
 
 // Health Check
 app.get("/api/health", (req, res) => {
-  res.json({ status: "ok", service: "VoxBridge API" });
+  res.json({ status: "ok", service: "Vocospan API" });
 });
 
 // REST Routes
@@ -338,5 +338,5 @@ io.on("connection", (socket) => {
 
 const PORT = process.env.PORT || 5000;
 server.listen(PORT, () => {
-  console.log(`VoxBridge backend + Socket.io running on http://localhost:${PORT}`);
+  console.log(`Vocospan backend + Socket.io running on http://localhost:${PORT}`);
 });

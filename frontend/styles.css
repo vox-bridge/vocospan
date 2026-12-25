@@ -216,3 +216,19 @@ html.dark .world-map-asset {
 .map-pin-radar {
   animation: mapRadarPulse 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  src: url("fonts/PlusJakartaSans-Variable.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+}
+
+:root {
+  --font-sans: "Plus Jakarta Sans", "Segoe UI", Arial, sans-serif;
+  --font-display: "Plus Jakarta Sans", "Segoe UI", Arial, sans-serif;
+}
+
+.font-sans, .font-display {
+  font-family: "Plus Jakarta Sans", "Segoe UI", Arial, sans-serif;
+}

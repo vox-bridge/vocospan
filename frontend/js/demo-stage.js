@@ -195,19 +195,19 @@
     }
 
     if (viewName === "dashboard") {
-      els.url.textContent = "app.voxbridge.io/dashboard";
+      els.url.textContent = "app.vocospan.example/dashboard";
       els.topTitle.textContent = "Speaking Workspace";
       els.topSub.textContent = "UTC slot matcher & upcoming 1-on-1 calls";
       els.topBadgeText.textContent = "AI Bridge Ready";
       stopRoomTimer();
     } else if (viewName === "room") {
-      els.url.textContent = "app.voxbridge.io/room?id=VB-09B93B";
+      els.url.textContent = "app.vocospan.example/room?id=VB-09B93B";
       els.topTitle.textContent = "Live Voice Room";
       els.topSub.textContent = "Encrypted peer-to-peer WebRTC audio";
       els.topBadgeText.textContent = "Private AI Listening";
       startRoomTimer();
     } else {
-      els.url.textContent = "app.voxbridge.io/recaps/VB-09B93B";
+      els.url.textContent = "app.vocospan.example/recaps/VB-09B93B";
       els.topTitle.textContent = "Post-Call Recap";
       els.topSub.textContent = "Saved summary, cues & downloadable exports";
       els.topBadgeText.textContent = "Synced to Account";
@@ -395,7 +395,7 @@
           if (!(await clickElement(els.btnExportPdf, id))) return;
           els.btnExportPdf.classList.add("is-done");
           els.btnExportPdf.textContent = "Exported ✓";
-          showToast("VoxBridge_VB-09B93B.pdf exported!");
+          showToast("Vocospan_VB-09B93B.pdf exported!");
           if (!(await sleep(600, id))) return;
 
           zoomOut(880);

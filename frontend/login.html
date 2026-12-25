@@ -4,23 +4,24 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <script>(function(){var t="light";try{t=localStorage.getItem("voxbridge-theme")||localStorage.getItem("theme")||"light"}catch(e){}var d=document.documentElement;d.classList.toggle("dark",t==="dark");d.setAttribute("data-theme",t==="dark"?"dark":"light");d.style.backgroundColor=t==="dark"?"#07080b":"#fafafa";d.style.colorScheme=t==="dark"?"dark":"light"})();</script>
-  <title>Sign In — VoxBridge</title>
+  <title>Sign In — Vocospan</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <link rel="stylesheet" href="tailwind.css" />
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="vox-interface.css" />
+  <style>@view-transition { navigation: none; }</style>
 </head>
-<body class="bg-surface font-sans text-on-surface antialiased selection:bg-primary-container selection:text-white min-h-screen flex flex-col justify-between">
+<body class="vox-ui vox-auth bg-surface font-sans text-on-surface antialiased selection:bg-primary-container selection:text-white min-h-screen flex flex-col justify-between">
 
   <!-- Minimal Studio Header (Logo + Theme Toggle) -->
   <header class="fixed top-0 left-0 right-0 z-50 backdrop-blur-xl border-b border-theme" style="background-color: var(--bg-header);">
     <div class="h-20 w-full max-w-7xl mx-auto px-6 lg:px-8 flex items-center justify-between">
       <a class="flex items-center gap-3 group" href="index.html">
-        <img alt="VoxBridge Logo" data-brand-logo data-dual-logo="true" class="h-11 w-13 transition-transform duration-300 group-hover:scale-105 dark:hidden" src="assets/logo-light.png" /><img alt="VoxBridge Logo" data-brand-logo data-dual-logo="true" class="hidden h-11 w-13 transition-transform duration-300 group-hover:scale-105 dark:block" src="assets/logo-dark.png" />
+        <img alt="Vocospan Logo" data-brand-logo data-dual-logo="true" class="h-11 w-13 transition-transform duration-300 group-hover:scale-105 dark:hidden" src="assets/logo-light.png" /><img alt="Vocospan Logo" data-brand-logo data-dual-logo="true" class="hidden h-11 w-13 transition-transform duration-300 group-hover:scale-105 dark:block" src="assets/logo-dark.png" />
         <div class="flex items-center gap-2">
-          <span class="font-display text-xl text-on-surface font-extrabold tracking-tight">VoxBridge</span>
+          <span class="font-display text-xl text-on-surface font-extrabold tracking-tight">Vocospan</span>
           <span class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-primary-container/15 text-primary border border-primary-container/25">Beta</span>
         </div>
       </a>
@@ -32,13 +33,40 @@
   </header>
 
   <main class="w-full pt-28 pb-16 px-6 flex-1 flex items-center justify-center studio-grid-bg relative overflow-x-hidden">
+    <div class="vox-auth-art">
+      <span class="vox-wordmark">
+        <svg class="vox-mark" viewBox="0 0 120 90" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 53c15-1 25-8 35-20v20M77 53V33c10 12 20 19 35 20M8 55h104M30 55v20M90 55v20M53 22v42M67 22v42"/><path d="M60 12v62" stroke="#2563eb"/></svg>
+        <span>Vocospan</span>
+      </span>
+      <svg class="vox-auth-traces" viewBox="0 0 600 700" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <defs>
+          <path id="auth-line-1" pathLength="1" d="M0 180H110Q145 180 145 220V285Q145 320 206 371"/>
+          <path id="auth-line-2" pathLength="1" d="M600 510H488Q453 510 453 470V405Q453 385 394 371"/>
+          <path id="auth-line-3" pathLength="1" d="M80 700V525Q80 490 120 470L246 406"/>
+          <path id="auth-line-4" pathLength="1" d="M520 0V175Q520 210 480 230L331 310"/>
+        </defs>
+        <g class="auth-linework">
+          <g class="trace-base"><use href="#auth-line-1"/><use href="#auth-line-2"/><use href="#auth-line-3"/><use href="#auth-line-4"/></g>
+          <g class="trace"><use href="#auth-line-1"/><use href="#auth-line-2"/><use href="#auth-line-3"/><use href="#auth-line-4"/></g>
+        </g>
+        <g class="auth-logo" transform="translate(192 272) scale(1.8)">
+          <path class="mark-trace" pathLength="1" d="M8 53c15-1 25-8 35-20v20"/>
+          <path class="mark-trace" pathLength="1" d="M77 53V33c10 12 20 19 35 20"/>
+          <path class="mark-trace" pathLength="1" d="M8 55h104"/>
+          <path class="mark-trace" pathLength="1" d="M30 55v20"/>
+          <path class="mark-trace" pathLength="1" d="M90 55v20"/>
+          <path class="mark-trace" pathLength="1" d="M53 22v42"/>
+          <path class="mark-trace" pathLength="1" d="M67 22v42"/>
+          <path class="mark-trace mark-blue" pathLength="1" d="M60 12v62"/>
+        </g>
+      </svg>
+    </div>
     <div class="absolute top-12 left-1/2 -translate-x-1/2 w-[620px] h-[300px] bg-primary-container/15 blur-[130px] rounded-full pointer-events-none"></div>
 
     <div class="w-full max-w-md relative">
       <div class="bg-surface-container border border-theme rounded-2xl p-6 sm:p-8 studio-window space-y-6">
         <div class="text-center space-y-1">
           <h1 id="authHeading" class="font-display text-2xl sm:text-3xl font-extrabold text-on-surface tracking-tight">Welcome back</h1>
-          <p id="authSubtitle" class="text-xs sm:text-sm text-on-surface-variant">Sign in to book speaking slots and join live voice rooms.</p>
         </div>
 
         <!-- Mode Switcher Tabs -->
@@ -150,12 +178,14 @@
 
   <footer class="w-full border-t border-theme py-8" style="background-color: var(--bg-footer);">
     <div class="w-full max-w-7xl mx-auto px-6 lg:px-8 flex items-center justify-between text-xs text-on-surface-variant">
-      <span class="font-display text-sm text-on-surface font-bold">VoxBridge</span>
+      <span class="font-display text-sm text-on-surface font-bold">Vocospan</span>
       <span>Stop Texting. Start Speaking.</span>
     </div>
-
+  </footer>
+  <div class="vox-auth-theme"><button class="vox-icon-button" type="button" data-theme-toggle aria-label="Switch color theme"></button></div>
   <script src="js/api.js"></script>
   <script src="js/auth.js"></script>
   <script src="app.js"></script>
+  <script src="vox-interface.js"></script>
 </body>
 </html>

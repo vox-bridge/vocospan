@@ -43,7 +43,7 @@
 
   function buildCsvContent(recap) {
     const lines = [
-      ["VoxBridge Session Recap", recap.roomCode].map(csvCell).join(","),
+      ["Vocospan Session Recap", recap.roomCode].map(csvCell).join(","),
       ["Target Language", recap.targetLanguage].map(csvCell).join(","),
       ["Level", recap.levelSummary || ""].map(csvCell).join(","),
       ["Round 1 Topic", recap.round1Topic || ""].map(csvCell).join(","),
@@ -119,13 +119,14 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>VoxBridge Recap — ${escapeHtml(recap.roomCode)}</title>
+  <title>Vocospan Recap — ${escapeHtml(recap.roomCode)}</title>
   <style>
+    @font-face { font-family: "Plus Jakarta Sans"; src: url("${new URL("fonts/PlusJakartaSans-Variable.ttf", document.baseURI).href}") format("truetype"); font-style: normal; font-weight: 200 800; font-display: swap; }
     * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     @page { margin: 14mm; }
     * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     @page { margin: 14mm; }
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; margin: 36px; line-height: 1.5; }
+    body { font-family: "Plus Jakarta Sans", "Segoe UI", Arial, sans-serif; color: #0f172a; margin: 36px; line-height: 1.5; }
     h1 { margin: 0 0 4px; font-size: 24px; }
     .meta { color: #475569; font-size: 13px; margin-bottom: 24px; }
     .brand { color: #2563eb; font-weight: 800; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 6px; }
@@ -142,7 +143,7 @@
   </style>
 </head>
 <body>
-  <div class="brand">VoxBridge Session Recap</div>
+  <div class="brand">Vocospan Session Recap</div>
   <h1>${escapeHtml(recap.targetLanguage)} — ${escapeHtml(recap.mode)}</h1>
   <div class="meta">Level: ${escapeHtml(recap.levelSummary || "—")} • Round 1: ${escapeHtml(recap.round1Topic || "—")} • Round 2: ${escapeHtml(recap.round2Topic || "—")}</div>
   <div class="meta">
@@ -185,7 +186,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `VoxBridge_${recap.roomCode || "Recap"}.csv`;
+      a.download = `Vocospan_${recap.roomCode || "Recap"}.csv`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
