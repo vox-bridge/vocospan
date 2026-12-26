@@ -41,6 +41,37 @@
     return recap;
   }
 
+  async function reviewSpeech(sessionId) {
+    const { lines, language } = await window.apiFetch(`/sessions/${sessionId}/speech-review`);
+    const dialog = document.createElement("dialog");
+    dialog.className = "rounded-2xl bg-surface-container text-on-surface p-6 w-[min(90vw,540px)] border border-theme";
+    dialog.innerHTML = `
+      <h2 class="text-lg font-bold">Review your speech</h2>
+      <p class="text-sm my-3">Speech recognition can mishear you. Remove or edit anything you didn’t say. Only confirmed words will be used for feedback.</p>
+      <p class="text-xs mb-2" data-language></p>
+      <textarea rows="9" class="w-full rounded-xl border border-theme bg-surface text-on-surface p-3 text-sm"></textarea>
+      <div class="flex gap-3 justify-end mt-4">
+        <button type="button" data-cancel class="px-4 py-2 rounded-xl border border-theme">Cancel</button>
+        <button type="button" data-confirm class="px-4 py-2 rounded-xl bg-primary-container text-white">Confirm &amp; generate</button>
+      </div>`;
+    dialog.querySelector("[data-language]").textContent = `Practice language: ${language || "your target language"} · One utterance per line`;
+    const input = dialog.querySelector("textarea");
+    input.value = (lines || []).join("\n");
+    document.body.appendChild(dialog);
+    return new Promise(resolve => {
+      let confirmed = null;
+      dialog.querySelector("[data-cancel]").onclick = () => dialog.close();
+      dialog.querySelector("[data-confirm]").onclick = () => {
+        const words = input.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+        if (!words.length) { input.focus(); return; }
+        confirmed = words;
+        dialog.close();
+      };
+      dialog.addEventListener("close", () => { dialog.remove(); resolve(confirmed); }, { once: true });
+      dialog.showModal();
+    });
+  }
+
   function buildCsvContent(recap) {
     const lines = [
       ["Vocospan Session Recap", recap.roomCode].map(csvCell).join(","),
@@ -87,6 +118,12 @@
   }
 
   function buildPrintableReportHtml(recap) {
+    const feedbackRows = (recap.feedback?.corrections || []).map(c => `
+      <tr><td>${escapeHtml(c.original)}</td><td>${escapeHtml(c.suggested)}</td><td>${escapeHtml(c.explanation)}</td></tr>`).join("");
+    const feedbackSection = recap.feedback ? `
+      <h2>Personal feedback</h2>
+      ${feedbackRows ? `<table><thead><tr><th>What you said</th><th>Suggestion</th><th>Why</th></tr></thead><tbody>${feedbackRows}</tbody></table>` : "<p>No clear corrections identified.</p>"}
+      <h2>Next conversation</h2><ul>${(recap.feedback.tips || []).map(t => `<li>${escapeHtml(t)}</li>`).join("")}</ul>` : "";
     const cueRows =
       (recap.aiCues || []).length > 0
         ? recap.aiCues
@@ -102,18 +139,6 @@
             .join("")
         : `<tr><td colspan="4" class="empty">No private AI whisper cues were saved during this call.</td></tr>`;
 
-    const transcriptRows =
-      (recap.transcript || []).length > 0
-        ? recap.transcript
-            .map(
-              (t) => `
-              <div class="line">
-                <span class="speaker">Round ${escapeHtml(t.round || 1)} · ${escapeHtml(t.speaker || "Speaker")}:</span>
-                <span>${escapeHtml(t.text || "")}</span>
-              </div>`
-            )
-            .join("")
-        : `<p class="empty">No transcript lines were captured during this session.</p>`;
 
     return `<!DOCTYPE html>
 <html lang="en">
@@ -152,13 +177,7 @@
     ${escapeHtml(formatDate(recap.endedAt) || recap.slotLabel)}
   </div>
 
-  <div class="card">
-    <strong>Coach Summary:</strong>
-    <p style="margin: 6px 0 0; font-size: 13px;">${escapeHtml(
-      recap.recapSummary || "Keep practicing regularly to build speaking confidence!"
-    )}</p>
-  </div>
-
+  ${feedbackSection}
   <h2>Private AI Whisper Cues (${(recap.aiCues || []).length})</h2>
   <table>
     <thead>
@@ -172,8 +191,6 @@
     <tbody>${cueRows}</tbody>
   </table>
 
-  <h2>Transcript Notes (${(recap.transcript || []).length})</h2>
-  ${transcriptRows}
 </body>
 </html>`;
   }
@@ -198,7 +215,7 @@
 
   window.downloadSessionPDF = async function (sessionId) {
     try {
-      const recap = await fetchRecapData(sessionId);
+      let recap = await fetchRecapData(sessionId);
       const html = buildPrintableReportHtml(recap);
 
       // Try popup print view first; fall back to hidden iframe if popups are blocked
@@ -278,6 +295,7 @@
                   </div>
                 </div>
                 <div class="flex items-center gap-2 shrink-0">
+                  <button type="button" data-feedback="${safeId}" class="px-3 py-2 rounded-xl border border-theme text-xs font-semibold cursor-pointer">Review feedback</button>
                   <button type="button" data-export-csv="${safeId}" class="px-3.5 py-2 rounded-xl bg-surface-container border border-theme hover:bg-surface-container-high text-on-surface text-xs font-semibold cursor-pointer hover-btn">
                     .CSV
                   </button>
@@ -286,17 +304,31 @@
                   </button>
                 </div>
               </div>
-              ${
-                r.recapSummary
-                  ? `<p class="text-xs text-on-surface-variant border-t border-theme pt-2.5 leading-relaxed">${escapeHtml(r.recapSummary)}</p>`
-                  : ""
-              }
+              <div data-feedback-result="${safeId}" class="text-xs space-y-2"></div>
             </div>`;
         })
         .join("");
 
       listEl.querySelectorAll("[data-export-csv]").forEach((btn) => {
         btn.addEventListener("click", () => window.downloadSessionCSV(btn.dataset.exportCsv));
+      });
+      listEl.querySelectorAll("[data-feedback]").forEach(btn => {
+        btn.addEventListener("click", async () => {
+          const output = listEl.querySelector(`[data-feedback-result="${btn.dataset.feedback}"]`);
+          btn.disabled = true;
+          try {
+            const confirmedLines = await reviewSpeech(btn.dataset.feedback);
+            if (!confirmedLines) return;
+            output.textContent = "Preparing feedback…";
+            const { feedback } = await window.apiFetch(`/sessions/${btn.dataset.feedback}/feedback`, {
+              method: "POST", body: JSON.stringify({ confirmed: true, confirmedLines })
+            });
+            output.innerHTML = (feedback.corrections || []).map(c => `<p><strong>${escapeHtml(c.original)}</strong> → ${escapeHtml(c.suggested)}<br>${escapeHtml(c.explanation)}</p>`).join("") +
+              `<p><strong>Next conversation</strong></p><ul>${(feedback.tips || []).map(t => `<li>${escapeHtml(t)}</li>`).join("")}</ul>`;
+            if (!feedback.corrections?.length) output.insertAdjacentHTML("afterbegin", "<p>No clear corrections identified.</p>");
+          } catch (error) { output.textContent = error.message || "Feedback unavailable."; }
+          finally { btn.disabled = false; }
+        });
       });
       listEl.querySelectorAll("[data-export-pdf]").forEach((btn) => {
         btn.addEventListener("click", () => window.downloadSessionPDF(btn.dataset.exportPdf));

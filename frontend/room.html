@@ -63,7 +63,7 @@
       </div>
 
       <!-- LIVE CALL STAGE -->
-      <section id="roomLiveStage" class="space-y-6">
+      <section id="roomLiveStage" class="hidden space-y-6">
         <!-- Session Metadata Header -->
         <div class="bg-surface-container border border-theme rounded-2xl p-6 studio-window flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
@@ -172,7 +172,7 @@
 
           <!-- Manual Ask Bar (works in every browser) -->
           <form class="flex flex-col sm:flex-row gap-2.5" onsubmit="window.handleManualWhisperSubmit(event)">
-            <input id="manualWhisperInput" type="text" maxlength="240" placeholder="Need a word? e.g. 'How do I say I missed the train?'" class="flex-1 bg-surface-container-low text-on-surface text-xs rounded-xl px-4 py-3 border border-theme focus:border-primary-container focus:ring-1 focus:ring-primary-container" />
+                  <input id="manualWhisperInput" type="text" disabled maxlength="240" placeholder="Ask for a way to continue the conversation" class="flex-1 bg-surface-container-low text-on-surface text-xs rounded-xl px-4 py-3 border border-theme focus:border-primary-container focus:ring-1 focus:ring-primary-container" />
             <button id="manualWhisperBtn" type="submit" class="inline-flex items-center justify-center gap-1.5 px-5 py-3 rounded-xl bg-primary-container hover:bg-secondary-container text-white text-xs font-semibold shadow-sm cursor-pointer hover-btn shrink-0">
               <span class="material-symbols-outlined text-[16px]">auto_awesome</span>
               <span>Get Hint</span>

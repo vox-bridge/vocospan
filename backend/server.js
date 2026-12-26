@@ -1,3 +1,4 @@
+const { sessionTimeline } = require("./sessionTimeline");
 require("dotenv").config();
 const http = require("http");
 const express = require("express");
@@ -163,13 +164,14 @@ io.on("connection", (socket) => {
       }
 
       const bypassGate = process.env.BYPASS_ROOM_TIME_GATE === "true";
-      const gateAt = new Date(new Date(session.utcStart).getTime() - 15 * 60 * 1000);
+      const roomTimeline = sessionTimeline(session.utcStart, session.mode, Number(session.timeline?.phaseDurationSeconds) || 900);
+      const gateAt = roomTimeline.warmupStartAt;
       if (!bypassGate && session.status !== "active" && Date.now() < gateAt.getTime()) {
         socket.emit("room-error", { message: `Your room opens in ${Math.ceil((gateAt.getTime() - Date.now()) / 60000)} minutes.` });
         return;
       }
 
-      if (session.status === "scheduled" && Date.now() >= new Date(session.timeline?.warmupStartAt || session.utcStart).getTime()) {
+      if (session.status === "scheduled" && Date.now() >= +gateAt) {
         session.status = "active";
         await session.save();
       }
@@ -178,7 +180,7 @@ io.on("connection", (socket) => {
       const otherUsers = new Set(currentSockets.filter((item) => item.data.userId !== socket.data.userId).map((item) => item.data.userId));
       if (otherUsers.size >= 1 && session.status === "scheduled") { session.status = "active"; await session.save(); }
       const timelineNow = Date.now();
-      if (timelineNow >= new Date(session.timeline?.endAt || Infinity).getTime()) { socket.emit("room-error", { message: "This speaking session has ended." }); return; }
+      if (timelineNow >= +roomTimeline.endAt) { socket.emit("room-error", { message: "This speaking session has ended." }); return; }
 
       const roomId = String(session._id);
       const returnKey = presenceKey(roomId, socket.data.userId);
@@ -264,20 +266,12 @@ io.on("connection", (socket) => {
         acknowledge({ ok: true, alreadyEnded: true });
         return;
       }
+      const timeline = sessionTimeline(currentSession.utcStart, currentSession.mode, Number(currentSession.timeline?.phaseDurationSeconds) || 900);
       const update = {
         status: "completed",
         endedAt: new Date(),
-        durationSeconds: Math.min(1800, Math.max(0, Math.floor((Date.now() - new Date(currentSession.utcStart).getTime()) / 1000))),
+        durationSeconds: Math.max(0, Math.round((Math.min(Date.now(), +timeline.endAt) - +timeline.warmupStartAt) / 1000)),
       };
-      if (
-        Number.isFinite(Number(durationSeconds)) &&
-        Number(durationSeconds) >= 0
-      ) {
-        update.durationSeconds = Math.min(
-          14400,
-          Math.round(Number(durationSeconds))
-        );
-      }
             const session = await Session.findOneAndUpdate(
         { _id: roomId, status: { $ne: "completed" } },
         { $set: update },

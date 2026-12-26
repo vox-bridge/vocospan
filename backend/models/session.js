@@ -19,6 +19,8 @@ const sessionSchema = new mongoose.Schema(
     levelSummary: { type: String, default: "" },
     round1Topic: { type: String, default: "" },
     round2Topic: { type: String, default: "" },
+    participantLanguages: [{ user: { type: mongoose.Schema.Types.ObjectId, ref: "User" }, round1: String, round2: String }],
+    feedback: [{ user: { type: mongoose.Schema.Types.ObjectId, ref: "User" }, reviewVersion: Number, corrections: [{ original: String, suggested: String, explanation: String }], tips: [String], createdAt: { type: Date, default: Date.now } }],
     timeline: {
       warmupStartAt: Date,
       round1StartAt: Date,
@@ -85,6 +87,7 @@ const sessionSchema = new mongoose.Schema(
           default: null,
         },
         text: String,
+        round: Number,
         createdAt: {
           type: Date,
           default: Date.now,

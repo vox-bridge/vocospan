@@ -3,6 +3,7 @@ const mongoose = require("mongoose");
 const Session = require("../models/session");
 const Slot = require("../models/slot");
 const { protect } = require("../middleware/authMiddleware");
+const { sessionPhase, sessionTimeline } = require("../sessionTimeline");
 const { callFreeLLM } = require("./aiRoutes");
 
 const router = express.Router();
@@ -40,6 +41,7 @@ function formatRecap(session, userId) {
     durationSeconds: session.durationSeconds || 0,
     endedAt: session.endedAt || session.updatedAt,
     recapSummary: session.recapSummary || "",
+    feedback: (session.feedback || []).find(f => String(f.user) === String(userId) && f.reviewVersion === 2) || null,
     cueCount: privateCues.length,
     aiCues: privateCues,
     transcriptCount: (session.transcript || []).length,
@@ -161,11 +163,12 @@ router.get("/:id/authorize", protect, async (req, res) => {
     }
 
     const bypassGate = process.env.BYPASS_ROOM_TIME_GATE === "true";
-    const opensAt = new Date(new Date(session.utcStart).getTime() - 15 * 60 * 1000);
+    const opensAt = sessionTimeline(session.utcStart, session.mode).warmupStartAt;
     if (!bypassGate && session.status !== "active" && Date.now() < opensAt.getTime()) {
-      return res.status(403).json({ message: "Your room opens 15 minutes before the scheduled start.", opensAt });
+      return res.status(403).json({ message: "Your room opens 3 minutes before the scheduled start.", opensAt });
     }
-    if (session.status === "scheduled" && Date.now() >= new Date(session.timeline?.warmupStartAt || session.utcStart).getTime()) { session.status = "active"; await session.save(); }
+    session.timeline = sessionTimeline(session.utcStart, session.mode, Number(session.timeline?.phaseDurationSeconds) || 900);
+    if (session.status === "scheduled" && Date.now() >= +session.timeline.warmupStartAt) { session.status = "active"; await session.save(); }
     res.json({ authorized: true, session });
   } catch (error) {
     res.status(400).json({ message: "Invalid room ID." });
@@ -196,29 +199,81 @@ router.get("/:id/recap", protect, async (req, res) => {
   }
 });
 
+// Recognition is a draft. Let each speaker review their own words first.
+router.get("/:id/speech-review", protect, async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ message: "Invalid room ID." });
+    const session = await Session.findById(req.params.id);
+    if (!session || !isParticipant(session, req.user._id)) return res.status(404).json({ message: "Session not found." });
+    if (session.status !== "completed") return res.status(409).json({ message: "Review is available after the call." });
+    const round = session.mode === "peer" || String(session.participants[1]) === String(req.user._id) ? 1 : 2;
+    const languages = session.participantLanguages?.find(p => String(p.user) === String(req.user._id));
+    const language = (round === 1 ? languages?.round1 : languages?.round2) ||
+      (session.mode === "peer" || round === 1 ? session.targetLanguage : req.user.targetLanguage);
+    const lines = (session.transcript || []).filter(t => String(t.user) === String(req.user._id) && t.round === round).map(t => t.text).filter(Boolean);
+    res.json({ lines, language });
+  } catch {
+    res.status(500).json({ message: "Could not load speech review." });
+  }
+});
+
+// Generate feedback only from text the speaker has explicitly reviewed.
+router.post("/:id/feedback", protect, async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ message: "Invalid room ID." });
+    const session = await Session.findById(req.params.id);
+    if (!session || !isParticipant(session, req.user._id)) return res.status(404).json({ message: "Session not found." });
+    if (session.status !== "completed") return res.status(409).json({ message: "Feedback is available after the call." });
+    const lines = Array.isArray(req.body?.confirmedLines)
+      ? req.body.confirmedLines.filter(t => typeof t === "string").map(t => t.trim().slice(0, 500)).filter(Boolean).slice(0, 150) : [];
+    if (req.body?.confirmed !== true || !lines.length) return res.status(422).json({ message: "Review and confirm your words before generating feedback." });
+    const round = session.mode === "peer" || String(session.participants[1]) === String(req.user._id) ? 1 : 2;
+    const languages = session.participantLanguages?.find(p => String(p.user) === String(req.user._id));
+    const language = (round === 1 ? languages?.round1 : languages?.round2) ||
+      (session.mode === "peer" || round === 1 ? session.targetLanguage : req.user.targetLanguage);
+    const result = await callFreeLLM([
+      { role: "system", content: 'You are a language tutor. Return JSON only with corrections (array of {original, suggested, explanation}) and tips (array of strings). The user has reviewed the text. Quote only clear actual mistakes from it. Keep suggested sentences in targetLanguage. Never translate them into another language. Explain in knownLanguage. Omit incomplete fragments, valid alternatives and stylistic preferences. Do not invent errors or pronunciation observations. Give up to 10 corrections and 3 practical conversation tips. An empty corrections array is appropriate.' },
+      { role: "user", content: JSON.stringify({ knownLanguage: req.user.knownLanguage, targetLanguage: language, confirmedLearnerText: lines }) }
+    ], 1200);
+    if (!result) return res.status(503).json({ message: "AI feedback is currently unavailable." });
+    let parsed;
+    try { parsed = JSON.parse(result.text.replace(/^```(?:json)?\s*|\s*```$/gi, "").trim()); }
+    catch { return res.status(502).json({ message: "The coach returned an unreadable response. Please retry." }); }
+    const corrections = (Array.isArray(parsed.corrections) ? parsed.corrections : [])
+      .filter(c => c && typeof c.original === "string" && lines.some(line => line.includes(c.original)) && c.original.trim() && typeof c.suggested === "string" && typeof c.explanation === "string")
+      .slice(0, 10).map(c => ({ original: c.original.slice(0, 500), suggested: c.suggested.slice(0, 500), explanation: c.explanation.slice(0, 500) }));
+    const tips = (Array.isArray(parsed.tips) ? parsed.tips : []).filter(t => typeof t === "string").slice(0, 3).map(t => t.slice(0, 500));
+    const feedback = { user: req.user._id, reviewVersion: 2, corrections, tips };
+    await Session.updateOne({ _id: session._id }, { $pull: { feedback: { user: req.user._id, reviewVersion: 2 } } });
+    await Session.updateOne({ _id: session._id }, { $push: { feedback } });
+    res.json({ feedback });
+  } catch (error) {
+    console.error("Feedback generation error:", error);
+    res.status(500).json({ message: "Could not generate feedback." });
+  }
+});
+
 router.post("/:id/phase", protect, async (req, res) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ message: "Invalid room ID." });
     const session = await Session.findById(req.params.id);
     if (!session) return res.status(404).json({ message: "Session not found." });
     if (!isParticipant(session, req.user._id)) return res.status(403).json({ message: "Access denied." });
-    const now = Date.now();
-    const start = new Date(session.timeline?.warmupStartAt || session.utcStart).getTime();
-    const duration = Number(session.timeline?.phaseDurationSeconds || 900) * 1000;
-    if (now < start) return res.status(403).json({ message: "The room is not open yet." });
-    const round1 = new Date(session.timeline?.round1StartAt || start + duration).getTime();
-    const round2 = new Date(session.timeline?.round2StartAt || round1 + duration).getTime();
-    const goodbye = new Date(session.timeline?.goodbyeStartAt || round2 + duration).getTime();
-    const end = new Date(session.timeline?.endAt || goodbye + 5 * 60 * 1000).getTime();
-    const phase = now < round1 ? "warmup" : now < round2 ? "round1" : now < goodbye ? "round2" : now < end ? "goodbye" : "complete";
+    const { phase, phaseEndsAt, timeline } = sessionPhase(session);
+    if (phase === "scheduled") return res.status(403).json({ message: "The room is not open yet." });
     if (phase === "complete" && session.status !== "completed") {
-      session.status = "completed"; session.endedAt = new Date(); session.durationSeconds = 30 * 60;
-      await Slot.updateMany({ user: { $in: session.participants }, utcStart: session.utcStart, status: { $in: ["open", "matched"] } }, { $set: { status: "completed" } });
-      if (!session.recapSummary) session.recapSummary = await generateRecapSummary(session);
+      session.status = "completed";
+      session.endedAt = timeline.endAt;
+      session.durationSeconds = Math.round((+timeline.endAt - +timeline.warmupStartAt) / 1000);
+      await Slot.updateMany({ sessionId: session._id }, { $set: { status: "completed" } });
       await session.save();
-    } else if (session.status === "scheduled") { session.status = "active"; await session.save(); }
-    const phaseEndsAt = { warmup: round1, round1: round2, round2: goodbye, goodbye: end, complete: end }[phase];
-    res.json({ phase, phaseEndsAt: new Date(phaseEndsAt), language: phase === "round2" && session.mode === "exchange" ? "partner" : session.targetLanguage, topic: phase === "round2" ? session.round2Topic : session.round1Topic, sessionStatus: session.status });
+    } else if (session.status === "scheduled") {
+      session.status = "active";
+      await session.save();
+    }
+    const languages = session.participantLanguages?.find(p => String(p.user) === String(req.user._id));
+    const language = phase === "round2" ? (languages?.round2 || req.user.knownLanguage) : (languages?.round1 || session.targetLanguage);
+    res.json({ phase, phaseEndsAt, language, topic: phase === "round2" ? session.round2Topic : session.round1Topic, sessionStatus: session.status });
   } catch (error) { console.error("Session phase error:", error); res.status(500).json({ message: "Could not load session phase." }); }
 });
 
@@ -242,17 +297,20 @@ router.post("/:id/transcript", protect, async (req, res) => {
       return res.status(403).json({ message: "Access denied." });
     }
 
-    if (session.transcript.length < 300) {
-      session.transcript.push({
+    const { phase } = sessionPhase(session);
+    if (!["warmup", "round1", "round2"].includes(phase) || session.status === "completed") {
+      return res.status(409).json({ message: "Speech capture is not active." });
+    }
+    await Session.updateOne({ _id: session._id }, {
+      $push: { transcript: { $each: [{
         speaker: req.user.name || "Speaker",
         user: req.user._id,
         text: cleanText,
-        round: Date.now() >= new Date(session.timeline?.round2StartAt || Infinity).getTime() ? 2 : 1,
-      });
-      await session.save();
-    }
-
-    res.status(201).json({ saved: true, count: session.transcript.length });
+        round: phase === "warmup" ? 0 : phase === "round2" ? 2 : 1,
+        createdAt: new Date(),
+      }], $slice: -2000 } }
+    });
+    res.status(201).json({ saved: true });
   } catch (error) {
     console.error("Save transcript error:", error);
     res.status(500).json({ message: "Failed to save transcript snippet." });
@@ -281,14 +339,12 @@ router.post("/:id/complete", protect, async (req, res) => {
       0,
       Math.min(14400, Math.round(Number(req.body?.durationSeconds) || 0))
     );
-    const plannedDuration = Number(session.timeline?.phaseDurationSeconds || 900) * 3;
-    session.durationSeconds = Math.max(session.durationSeconds || 0, Math.min(reportedDuration, plannedDuration));
-
+    const timeline = sessionTimeline(session.utcStart, session.mode, Number(session.timeline?.phaseDurationSeconds) || 900);
     if (session.status !== "completed") {
       session.status = "completed";
       session.endedAt = new Date();
     }
-    session.durationSeconds = Math.max(session.durationSeconds || 0, Math.min(Number(session.timeline?.phaseDurationSeconds || 900) * 3, Math.floor((Date.now() - new Date(session.timeline?.warmupStartAt || session.utcStart).getTime()) / 1000)));
+    session.durationSeconds = Math.max(0, Math.round((Math.min(Date.now(), +timeline.endAt) - +timeline.warmupStartAt) / 1000));
     // Release both participants' slots so the time window can be booked again
     await Slot.updateMany(
       {

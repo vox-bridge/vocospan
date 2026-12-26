@@ -2,6 +2,7 @@ const express = require("express");
 const crypto = require("crypto");
 const Slot = require("../models/slot");
 const Session = require("../models/session");
+const { sessionTimeline } = require("../sessionTimeline");
 const { protect } = require("../middleware/authMiddleware");
 
 const router = express.Router();
@@ -64,8 +65,8 @@ router.post("/", protect, async (req, res) => {
     const cleanTz = String(timezone || "Europe/Berlin (CET)").trim();
     const cleanSlot = String(slot).trim();
     const utcStart = slotStartAt ? new Date(slotStartAt) : parseSlotToUtc(cleanSlot, cleanTz);
-    if (!Number.isFinite(utcStart.getTime()) || utcStart.getTime() < Date.now() + 15 * 60 * 1000 || utcStart.getUTCMinutes() % 30 !== 0 || utcStart.getUTCSeconds() !== 0) {
-      return res.status(400).json({ message: "Choose a 30-minute start at least 15 minutes from now so the warm-up can begin on time." });
+    if (!Number.isFinite(utcStart.getTime()) || utcStart.getTime() < Date.now() + 3 * 60 * 1000 || utcStart.getUTCMinutes() % 30 !== 0 || utcStart.getUTCSeconds() !== 0) {
+      return res.status(400).json({ message: "Choose a 30-minute start at least 3 minutes from now so the meet-up can begin on time." });
     }
 
     // Check active bookings and auto-release any stale matched slots from completed calls
@@ -136,7 +137,6 @@ router.post("/", protect, async (req, res) => {
       const pairLanguage = mode === "peer" ? cleanTarget : cleanTarget;
       const sharedLevel = Math.min(levelRank, partnerSlot.levelRank);
       const durations = process.env.BYPASS_ROOM_TIME_GATE === "true" && Number(process.env.DEV_PHASE_DURATION_SECONDS) > 0 ? Number(process.env.DEV_PHASE_DURATION_SECONDS) : 900;
-      const startAt = new Date(utcStart.getTime() - 15 * 60 * 1000);
       const [round1Topic, round2Topic] = generateSessionTopics(pairLanguage, Object.keys(LEVEL_RANK).find((key) => LEVEL_RANK[key] === sharedLevel));
       session = await Session.create({
         roomCode,
@@ -145,7 +145,11 @@ router.post("/", protect, async (req, res) => {
         levelSummary: `${partnerSlot.levelRank === levelRank ? targetLevel : Object.keys(LEVEL_RANK).find((key) => LEVEL_RANK[key] === partnerSlot.levelRank)} ↔ ${targetLevel}${partnerSlot.levelRank === levelRank ? "" : " (Stretch)"}`,
         round1Topic,
         round2Topic,
-        timeline: { warmupStartAt: startAt, round1StartAt: utcStart, round2StartAt: new Date(utcStart.getTime() + durations * 1000), goodbyeStartAt: new Date(utcStart.getTime() + durations * 2000), endAt: new Date(utcStart.getTime() + durations * 2000 + 5 * 60 * 1000), phaseDurationSeconds: durations },
+        timeline: sessionTimeline(utcStart, mode, durations),
+        participantLanguages: [
+          { user: req.user._id, round1: cleanTarget, round2: mode === "exchange" ? cleanKnown : "" },
+          { user: partnerSlot.user._id, round1: cleanTarget, round2: mode === "exchange" ? cleanKnown : "" },
+        ],
         utcStart,
         slotLabel: cleanSlot,
         participants: [partnerSlot.user._id, req.user._id],

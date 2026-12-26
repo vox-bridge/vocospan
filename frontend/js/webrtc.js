@@ -38,7 +38,12 @@
   let roomStateTimer = null;
   let whisperCapReached = false;
   let activeSpeakingPhase = "warmup";
+  let phaseLanguage = "";
+  let phaseRequestPending = false;
   let roomOpensAt = null;
+  let roomReady = false;
+  let transcriptQueue = Promise.resolve();
+  let scheduledRetry = null;
 
   function escapeHtml(value) {
     return String(value ?? "")
@@ -58,6 +63,7 @@
   }
 
   function getTargetLanguage() {
+    if (phaseLanguage) return phaseLanguage;
     if (activeSpeakingPhase === "round2" && sessionData?.mode === "exchange") return userProfile?.knownLanguage || "English";
     if (sessionData?.mode === "peer") return sessionData.targetLanguage;
     return userProfile?.targetLanguage || sessionData?.targetLanguage || "German (Deutsch)";
@@ -69,6 +75,11 @@
     if (lower.includes("spanish")) return "es-ES";
     if (lower.includes("french")) return "fr-FR";
     if (lower.includes("japanese")) return "ja-JP";
+    if (lower.includes("italian")) return "it-IT";
+    if (lower.includes("portuguese")) return "pt-BR";
+    if (lower.includes("korean")) return "ko-KR";
+    if (lower.includes("chinese")) return "zh-CN";
+    if (lower.includes("hindi")) return "hi-IN";
     return "en-US";
   }
 
@@ -215,10 +226,6 @@
     const clean = String(text || "").trim();
     if (!clean || !sessionId || callEnded) return;
     try {
-      const activeLanguage = getTargetLanguage().toLowerCase();
-      const sentence = clean.toLowerCase();
-      if (activeLanguage.includes("german") && /\b(the|and|is|are|what|because|with)\b/.test(sentence)) return;
-      if (activeLanguage.includes("english") && /\b(und|der|die|das|ist|nicht|weil)\b/.test(sentence)) return;
       await window.apiFetch(`/sessions/${sessionId}/transcript`, {
         method: "POST",
         body: JSON.stringify({ text: clean }),
@@ -229,7 +236,7 @@
   }
 
   async function requestWhisper({ utterance = "", mode = "pause" } = {}) {
-    if (!sessionId || callEnded || whisperInFlight) return;
+    if (!sessionId || !roomReady || callEnded || whisperInFlight) return;
     whisperInFlight = true;
 
     const btn = document.getElementById("manualWhisperBtn");
@@ -243,6 +250,7 @@
     }
 
     try {
+      await transcriptQueue;
       const data = await window.apiFetch("/ai/whisper", {
         method: "POST",
         body: JSON.stringify({
@@ -259,7 +267,7 @@
       }
     } catch (err) {
       if (err.status === 429 || /hint limit/i.test(err.message || "")) disableWhisperCap();
-      else if (mode === "manual") showBanner(err.message || "Could not fetch AI whisper hint.", "error");
+      else if (mode === "manual") showBanner(err.message || "Could not fetch AI whisper hint.", "warn");
     } finally {
       whisperInFlight = false;
       if (mode === "manual" && btn) {
@@ -267,6 +275,7 @@
         btn.innerHTML = whisperCapReached ? "Hint limit reached" : `<span class="material-symbols-outlined text-[16px]">auto_awesome</span><span>Get Hint</span>`;
       }
       updateWhisperToggleUI();
+      updateCoachAvailability();
     }
   }
 
@@ -311,7 +320,7 @@
 
   function startSpeechRecognition() {
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRec || !autoWhisperEnabled || isMuted || callEnded || !localStream || speechRestartBlocked) {
+    if (!SpeechRec || (!autoWhisperEnabled && !autoRecapEnabled) || !roomReady || isMuted || callEnded || !localStream || speechRestartBlocked) {
       updateWhisperToggleUI();
       return;
     }
@@ -324,28 +333,17 @@
       rec.lang = mapSpeechLang(getTargetLanguage());
 
       rec.onresult = (event) => {
-        let interim = "";
         for (let i = event.resultIndex; i < event.results.length; i++) {
-          const transcript = event.results[i][0]?.transcript || "";
-          const cleanTranscript = transcript.trim();
-          const target = getTargetLanguage().toLowerCase();
-          const looksWrongLanguage = target.includes("german")
-            ? /\b(the|and|is|are|what|because|with)\b/i.test(cleanTranscript)
-            : target.includes("english")
-              ? /\b(und|der|die|das|ist|nicht|weil)\b/i.test(cleanTranscript)
-              : false;
-          if (looksWrongLanguage) continue;
-          if (event.results[i].isFinal) {
-            latestUtterance = cleanTranscript;
-            saveTranscriptSnippet(latestUtterance);
-          } else {
-            interim += transcript;
-          }
+          const result = event.results[i];
+          const alternative = result[0];
+          const clean = (alternative?.transcript || "").trim();
+          // Interim text and low-confidence fragments often contain words never spoken.
+          if (!result.isFinal || !clean || (Number.isFinite(alternative?.confidence) && alternative.confidence < 0.7)) continue;
+          if (clean.split(/\s+/).length < 2 && !/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]{4}/u.test(clean)) continue;
+          latestUtterance = clean;
+          transcriptQueue = transcriptQueue.then(() => saveTranscriptSnippet(clean)).catch(() => {});
+          schedulePauseWhisper();
         }
-        if (interim.trim()) {
-          latestUtterance = interim.trim();
-        }
-        schedulePauseWhisper();
       };
 
       rec.onerror = (event) => {
@@ -357,7 +355,7 @@
       };
 
       rec.onend = () => {
-        if (!callEnded && !isMuted && autoWhisperEnabled && localStream && !speechRestartBlocked) {
+        if (!callEnded && !isMuted && (autoWhisperEnabled || autoRecapEnabled) && localStream && !speechRestartBlocked) {
           setTimeout(() => startSpeechRecognition(), 400);
         }
       };
@@ -683,7 +681,7 @@
 
     if (titleEl) titleEl.textContent = `${session.targetLanguage} — ${modeLabel}`;
     if (metaEl) metaEl.textContent = `Scheduled slot: ${session.slotLabel}`;
-    roomOpensAt = new Date(session.timeline?.warmupStartAt || new Date(session.utcStart).getTime() - 15 * 60 * 1000);
+    roomOpensAt = new Date(new Date(session.utcStart).getTime() - 3 * 60 * 1000);
     renderSessionTimeline(session);
     if (codeBadge) codeBadge.textContent = `#${session.roomCode}`;
     if (partnerNameEl) {
@@ -705,36 +703,43 @@
   function renderSessionTimeline(session) {
     const meta = document.getElementById("roomSessionMeta");
     const timeline = session.timeline || {};
-    const starts = new Date(timeline.warmupStartAt || session.utcStart).getTime();
-    const phaseSeconds = Number(timeline.phaseDurationSeconds) || 900;
-    const r1 = new Date(timeline.round1StartAt || starts + phaseSeconds * 1000).getTime();
-    const r2 = new Date(timeline.round2StartAt || r1 + phaseSeconds * 1000 + 10000).getTime();
-    const end = new Date(timeline.endAt || r2 + phaseSeconds * 1000 + 10000).getTime();
-    const showCountdown = (label, nextPhase) => {
-      let remaining = 10;
-      showBanner(`${label} begins in 10 seconds.`, "info");
-      const countdown = setInterval(() => {
-        remaining -= 1;
-        if (remaining <= 0) { clearInterval(countdown); hideBanner(); activeSpeakingPhase = nextPhase; if (recognition) { stopSpeechRecognition(); startSpeechRecognition(); } }
-        else showBanner(`${label} begins in ${remaining} seconds.`, "info");
-      }, 1000);
-    };
+    const starts = new Date(timeline.warmupStartAt || new Date(session.utcStart).getTime() - 180000).getTime();
     const tick = () => {
+      if (phaseRequestPending || callEnded) return;
       const now = Date.now();
-      if (now < starts) { const left = Math.ceil((starts - now) / 1000); if (meta) meta.textContent = `Room opens in ${Math.floor(left / 60)}m ${left % 60}s`; return; }
-      const leavePanel = document.getElementById("scheduledLeavePanel"); if (leavePanel) leavePanel.classList.add("hidden");
+      if (now < starts) {
+        const left = Math.ceil((starts - now) / 1000);
+        if (meta) meta.textContent = `Room opens in ${Math.floor(left / 60)}m ${left % 60}s`;
+        return;
+      }
+      const leavePanel = document.getElementById("scheduledLeavePanel");
+      if (leavePanel) leavePanel.classList.add("hidden");
+      phaseRequestPending = true;
       window.apiFetch(`/sessions/${sessionId}/phase`, { method: "POST", body: "{}" }).then((state) => {
-        const effectivePhase = state.phase.startsWith("countdown") ? (state.phase === "countdown1" ? "round1" : "round2") : state.phase;
-        if (state.phase.startsWith("countdown") && activeSpeakingPhase !== effectivePhase) { activeSpeakingPhase = effectivePhase; showCountdown(`${state.phase === "countdown1" ? "Round 1" : "Round 2"}: ${state.topic || "Free conversation"}`, effectivePhase); }
-        if (!state.phase.startsWith("countdown") && effectivePhase !== activeSpeakingPhase) {
-          activeSpeakingPhase = effectivePhase;
-          if (recognition) { stopSpeechRecognition(); startSpeechRecognition(); }
+        const changed = state.phase !== activeSpeakingPhase || phaseLanguage !== state.language;
+        if (changed) {
+          const previous = activeSpeakingPhase;
+          activeSpeakingPhase = state.phase;
+          phaseLanguage = state.language || "";
+          latestUtterance = "";
+          lastCueUtterance = "";
+          clearPauseTimer();
+          updateCoachAvailability();
+          document.querySelectorAll('button[onclick="window.leaveLiveRoom()"]').forEach(button => {
+            button.classList.toggle("hidden", state.phase === "goodbye" || state.phase === "complete");
+          });
+          if (recognition) { stopSpeechRecognition(); if (["warmup", "round1", "round2"].includes(state.phase)) startSpeechRecognition(); }
+          if (previous !== state.phase && state.phase === "round1") showBanner("Call started — " + (state.topic || "Begin speaking"), "info");
+          if (previous !== state.phase && state.phase === "round2") showBanner("Language 2 — " + (state.topic || "Next topic"), "info");
+          if (state.phase === "goodbye") showBanner("Goodbye session started.", "info");
           if (state.phase === "complete" && !callEnded) finalizeCallUI("The speaking session is complete.");
+          if (state.phase === "round1" || state.phase === "round2") setTimeout(hideBanner, 4500);
         }
         const remaining = Math.max(0, Math.ceil((new Date(state.phaseEndsAt).getTime() - Date.now()) / 1000));
-        const phaseLabel = state.phase === "warmup" ? "Warm-up" : state.phase === "round1" ? `Call • ${state.topic || "Topic 1"}` : state.phase === "round2" ? `Call • ${state.topic || "Topic 2"}` : state.phase === "goodbye" ? "Goodbye" : "Complete";
-        if (meta) meta.textContent = `${phaseLabel} • ${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, "0")} • ${getTargetLanguage()}`;
-      }).catch(() => { if (meta) meta.textContent = "Reconnecting to session clock…"; });
+        const label = state.phase === "warmup" ? "Meet-up" : state.phase === "round1" || state.phase === "round2" ? (state.topic || "Speaking") : state.phase === "goodbye" ? "Goodbye" : "Complete";
+        if (meta) meta.textContent = `${label} • ${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, "0")} • ${getTargetLanguage()}`;
+      }).catch(() => { if (meta) meta.textContent = "Reconnecting to session clock…"; })
+        .finally(() => { phaseRequestPending = false; });
     };
     tick(); roomStateTimer = setInterval(tick, 1000);
   }
@@ -775,6 +780,9 @@
 
     socket.on("room-joined", ({ peerCount }) => {
       hideBanner();
+      roomReady = true;
+      updateCoachAvailability();
+      startSpeechRecognition();
       if (peerCount >= 1) {
         setConnectionStatus("connecting", "Partner here — connecting voice...");
         setPartnerBadge("Connecting...", false);
@@ -782,6 +790,13 @@
         setConnectionStatus("waiting", "Waiting for partner to join...");
         setPartnerBadge("Not joined", false);
       }
+    });
+
+    socket.on("disconnect", () => {
+      roomReady = false;
+      updateCoachAvailability();
+      stopSpeechRecognition();
+      if (!callEnded) setConnectionStatus("waiting", "Reconnecting to room…");
     });
 
     socket.on("peer-joined", async ({ name }) => {
@@ -868,6 +883,8 @@
   async function finalizeCallUI(reasonText) {
     if (callEnded) return;
     callEnded = true;
+    roomReady = false;
+    updateCoachAvailability();
     if (roomStateTimer) { clearInterval(roomStateTimer); roomStateTimer = null; }
     stopCallTimer();
     stopSpeechRecognition();
@@ -943,7 +960,7 @@
     autoWhisperEnabled = !autoWhisperEnabled;
     if (autoWhisperEnabled) {
       startSpeechRecognition();
-    } else {
+    } else if (!autoRecapEnabled) {
       stopSpeechRecognition();
     }
     updateWhisperToggleUI();
@@ -1017,6 +1034,14 @@
     if (socket) socket.disconnect();
   });
 
+  function updateCoachAvailability() {
+    const enabled = roomReady && ["warmup", "round1", "round2"].includes(activeSpeakingPhase) && !callEnded;
+    for (const id of ["toggleAutoWhisperBtn", "manualWhisperInput", "manualWhisperBtn"]) {
+      const el = document.getElementById(id);
+      if (el) el.disabled = !enabled || (id === "manualWhisperBtn" && whisperCapReached);
+    }
+  }
+
   document.addEventListener("DOMContentLoaded", async () => {
     const params = new URLSearchParams(window.location.search);
     sessionId = params.get("sessionId");
@@ -1034,24 +1059,46 @@
       return;
     }
 
-    try {
+    function scheduleOpening(opensAt) {
+      roomOpensAt = new Date(opensAt);
+      document.getElementById("roomLiveStage")?.classList.add("hidden");
+      const panel = document.getElementById("scheduledLeavePanel");
+      panel?.classList.remove("hidden");
+      const countdown = () => {
+        const seconds = Math.max(0, Math.ceil((+roomOpensAt - Date.now()) / 1000));
+        if (panel) panel.querySelector("p").textContent = seconds ? `Room opens in ${Math.floor(seconds / 60)}m ${seconds % 60}s` : "Opening your room…";
+        if (!seconds) { clearInterval(scheduledRetry); scheduledRetry = null; openRoom(); }
+      };
+      if (scheduledRetry) clearInterval(scheduledRetry);
+      scheduledRetry = setInterval(countdown, 1000);
+      countdown();
+    }
+
+    async function openRoom() {
+     try {
       await loadUserPreferences();
       const data = await window.apiFetch(`/sessions/${sessionId}/authorize`);
       sessionData = data.session;
+      const opensAt = new Date(+new Date(sessionData.utcStart) - 180000);
+      if (Date.now() < +opensAt) { scheduleOpening(opensAt); return; }
+      document.getElementById("roomLiveStage")?.classList.remove("hidden");
+      document.getElementById("scheduledLeavePanel")?.classList.add("hidden");
+      hideBanner();
       hydrateSessionUI(sessionData);
-
-      if (roomOpensAt && Date.now() < roomOpensAt.getTime()) {
-        const leavePanel = document.getElementById("scheduledLeavePanel"); if (leavePanel) leavePanel.classList.remove("hidden");
-        setConnectionStatus("waiting", "Scheduled — you can leave and return later");
-        return;
-      }
 
       await Promise.all([requestMicrophone(), loadSocketIoClient(), loadIceServers()]);
       startWaveformLoop();
       connectSignaling();
     } catch (err) {
+      if (err.opensAt && new Date(err.opensAt).getTime() > Date.now()) {
+        scheduleOpening(err.opensAt);
+        return;
+      }
       setConnectionStatus("error", "Could not open room");
-      showBanner(err.message || "Authorization failed.", "error");
+      showBanner(err.message || "Could not open room.", "error", "Retry", openRoom);
     }
+    }
+    updateCoachAvailability();
+    openRoom();
   });
 })();

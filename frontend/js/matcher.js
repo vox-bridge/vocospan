@@ -8,7 +8,7 @@ function zonedIso(wallTime, zone) {
 function makeSlotChoices(select, timezone) {
   if (!select) return;
   const zone = zoneId(timezone); const fmt = new Intl.DateTimeFormat(undefined, { timeZone: zone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-  const now = new Date(); const earliest = new Date(Math.ceil((now.getTime() + 15 * 60_000) / (30 * 60_000)) * 30 * 60_000); const options = [];
+  const now = new Date(); const earliest = new Date(Math.ceil((now.getTime() + 3 * 60_000) / (30 * 60_000)) * 30 * 60_000); const options = [];
   for (let day = 0; day < 8; day++) for (let mins = 6 * 60; mins <= 22 * 60; mins += 30) {
     const date = new Date(now.getTime() + day * 86400_000); const parts = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(date); const p = Object.fromEntries(parts.map(x => [x.type, x.value]));
     const wall = `${p.year}-${p.month}-${p.day}T${String(Math.floor(mins / 60)).padStart(2,"0")}:${String(mins % 60).padStart(2,"0")}`; const iso = zonedIso(wall, zone); const instant = new Date(iso);
