@@ -14,6 +14,10 @@
   const [dashboard, room] = pages;
   dashboard.classList.add('preview-dashboard');
   room.classList.add('preview-room');
+  // The live room starts hidden until its real session loads. The walkthrough
+  // uses a static sample, so reveal only the cloned stage.
+  room.querySelector('#roomLiveStage')?.classList.remove('hidden');
+  room.querySelector('#manualWhisperInput')?.removeAttribute('disabled');
   dashboard.querySelectorAll('[data-user-first-name]').forEach(el => el.textContent = 'Speaker');
   const ready = dashboard.querySelector('#readyToJoinList');
   if (ready) ready.innerHTML = '<div class="rounded-xl bg-surface-container-low p-4"><strong>German ↔ English</strong><p>15:00 – 15:30 · Match ready</p><button class="bg-primary-container text-white rounded-xl px-4 py-2 mt-2">Join Call →</button></div>';
@@ -71,7 +75,7 @@
   if (ai) {
     ai.classList.add('vox-ai-panel');
     const cues = room.querySelector('#whisperCueList');
-    if (cues) cues.innerHTML = '<div class="preview-hint-placeholder rounded-xl bg-surface-container-low border border-theme p-4 text-xs text-on-surface-variant">Private phrase hints appear here.</div><div class="preview-cue rounded-xl bg-surface-container-low border border-theme p-4"><strong></strong><p class="text-xs text-on-surface-variant">I missed my train.</p></div>';
+    if (cues) cues.innerHTML = '<div class="preview-hint-placeholder rounded-xl bg-surface-container-low border border-theme p-4 text-xs text-on-surface-variant">Private phrase hints appear here.</div><div class="preview-cue rounded-xl bg-surface-container-low border border-theme p-4"><strong></strong><p class="text-xs text-on-surface-variant">Ask what your partner enjoyed most.</p></div>';
   }
   set('summaryAiText', 'Practice notes and saved phrase cues from your session.');
   const sidebar = document.createElement('aside');
@@ -124,15 +128,17 @@
   const targets = ['.preview-dashboard h1', '.preview-dashboard #readyToJoinList button', '#roomUserCard', '.vox-ai-panel', '#roomSummaryView button:nth-of-type(2)'];
   const cue = room.querySelector('.preview-cue strong');
   let typing = 0;
-  const phrase = 'Ich habe meinen Zug verpasst.';
+  const phrase = 'Was hat dir in Berlin am besten gefallen?';
+  let scrollFrame = 0, lastView = null;
   function bounds(el) {
     if (!el) return null;
     const r = el.getBoundingClientRect();
     return { x:r.left + r.width / 2, y:r.top + r.height / 2, width:r.width, height:r.height };
   }
   window.voxPreview = {
-    show(index, dark) {
+    show(index, dark, instant = false) {
       cancelAnimationFrame(typing);
+      cancelAnimationFrame(scrollFrame);
       document.documentElement.classList.toggle('dark', dark);
       top.lastElementChild.innerHTML = themeIcon(dark);
       body.dataset.view = index < 2 ? 'dashboard' : index === 4 ? 'recap' : 'room';
@@ -140,22 +146,43 @@
       pdf.classList.remove('is-exporting');
       body.className = 'vox-ui ' + (index < 2 ? 'vox-workspace vox-dashboard' : 'vox-room');
       if (cue) cue.textContent = '';
-      dashboard.scrollTop = 0;
-      room.scrollTop = 0;
+      const view = index < 2 ? 'dashboard' : 'room';
       const target = document.querySelector(targets[index]);
       const main = index < 2 ? dashboard : room;
-      if (target && index !== 0) {
+      if (view !== lastView) main.scrollTop = 0;
+      lastView = view;
+      const from = main.scrollTop;
+      let destination = 0;
+      if ((index === 1 || index === 3) && target) {
         const r = target.getBoundingClientRect(), m = main.getBoundingClientRect();
-        if (r.bottom > m.bottom || r.top < m.top) {
-          main.scrollTop += r.top - m.top - Math.max(24, (m.height - r.height) / 2);
-        }
+        const inset = m.height * (index === 1 ? .65 : .16);
+        destination = Math.max(0, Math.min(main.scrollHeight - main.clientHeight, from + r.top - m.top - inset));
       }
-      return this.locate(index);
+      if (index === 4 && target) {
+        const r = target.getBoundingClientRect(), m = main.getBoundingClientRect();
+        destination = Math.max(0, Math.min(main.scrollHeight - main.clientHeight, from + r.top - m.top - m.height / 2));
+      }
+      const delta = destination - from;
+      const scene = this.locate(index, delta);
+      if (instant || Math.abs(delta) < 1 || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        main.scrollTop = destination;
+      } else {
+        const start = performance.now();
+        const step = now => {
+          const t = Math.min(1, (now - start) / 950);
+          const eased = t < .5 ? 4*t*t*t : 1 - Math.pow(-2*t+2, 3)/2;
+          main.scrollTop = from + delta * eased;
+          if (t < 1) scrollFrame = requestAnimationFrame(step);
+        };
+        scrollFrame = requestAnimationFrame(step);
+      }
+      return scene;
     },
-    locate(index) {
+    locate(index, delta = 0) {
       const target = bounds(document.querySelector(targets[index]));
       const click = index === 3 ? bounds(room.querySelector('#manualWhisperBtn')) : target;
       const text = bounds(cue);
+      for (const point of new Set([target, click, text])) if (point) point.y -= delta;
       return { target, click, text };
     },
     press(index) {

@@ -39,6 +39,18 @@
     }
     .preview-dashboard input[type="checkbox"]:checked { background:var(--vox-blue); }
     .preview-room h1, .preview-room h2 { letter-spacing:-.04em; }
+    .preview-room #roomLiveStage { display:block; }
+    .preview-room #roomLiveStage > * + * { margin-top:18px; }
+    .preview-room #roomUserCard, .preview-room #roomPartnerCard { min-width:0; gap:14px; }
+    .preview-room #roomUserWave, .preview-room #roomPartnerWave { height:64px; }
+    .preview-room #roomUserCard { border-color:var(--vox-blue); }
+    .preview-room .vox-ai-panel { border-color:var(--vox-line); }
+    .preview-room .vox-ai-panel .preview-cue { min-height:62px; }
+    .preview-dashboard #readyToJoinList > div {
+      display:flex; align-items:center; justify-content:space-between; gap:14px;
+      border:1px solid var(--vox-line); border-radius:14px; padding:14px 16px;
+    }
+    .preview-dashboard #readyToJoinList button { margin:0; white-space:nowrap; }
     .preview-room .preview-connected { color:#16a34a; background:rgba(22,163,74,.12); }
     .preview-room .preview-connected #roomConnectionDot { background:#16a34a; }
     body[data-view="dashboard"] > .preview-room,

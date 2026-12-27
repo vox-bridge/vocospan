@@ -41,7 +41,7 @@
       const api = frame.contentWindow?.voxPreview;
       if (!api) return;
       const dark = document.documentElement.classList.contains('dark');
-      const scene = api.show(index, dark);
+      const scene = api.show(index, dark, still || reduced.matches || paused);
       if (!scene) return;
       focus = { x: W/2, y: H/2, zoom: 1 };
       camera();
@@ -60,10 +60,6 @@
         focus = { x:point.x, y:point.y, zoom };
         camera();
       };
-      if (index === 3 && scene.text) at(1500, () => zoomTo({
-        x:Math.max(W/2, scene.click.x - W * .39),
-        y:(scene.click.y + scene.text.y) / 2
-      }, 1.1));
       if (index === 4) at(300, () => zoomTo(scene.click, 1.24));
       at(420, () => point(Math.min(W-18, x+85), Math.min(H-18, y+55), false));
       at(1050, () => point(x, y, false));
@@ -73,9 +69,7 @@
         at(1900, () => {
           cursor.style.opacity = '0';
           api.reveal();
-          zoomTo(scene.text, 1.14);
         });
-        at(5100, () => zoomTo({x:W/2, y:H/2}, 1));
       }
       if (index === 4) {
         at(1750, () => { cursor.style.opacity = '0'; api.save(); });
