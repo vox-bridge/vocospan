@@ -65,6 +65,18 @@
 
       <!-- LIVE CALL STAGE -->
       <section id="roomLiveStage" class="hidden space-y-6">
+        <section id="roomTopicPanel" class="room-topic-panel" hidden>
+          <div>
+            <p class="room-topic-label" id="roomTopicRound">Speaking topic</p>
+            <h2 id="roomTopicText"></h2>
+          </div>
+          <button type="button" id="roomTopicOpen" class="room-topic-button">View topic</button>
+        </section>
+        <dialog id="roomTopicDialog" class="room-topic-dialog" aria-labelledby="roomTopicDialogTitle">
+          <p class="room-topic-label" id="roomTopicDialogRound">Speaking topic</p>
+          <h2 id="roomTopicDialogTitle"></h2>
+          <form method="dialog"><button class="room-topic-button" autofocus>Start speaking</button></form>
+        </dialog>
         <!-- Session Metadata Header -->
         <div class="bg-surface-container border border-theme rounded-2xl p-6 studio-window flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
@@ -231,15 +243,18 @@
           </div>
 
           <div class="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <button type="button" onclick="window.reviewSessionFeedback(window.currentRecapSessionId, document.getElementById('roomFeedbackResult'))" class="px-5 py-3 rounded-xl border border-theme text-sm font-semibold">Review feedback</button>
+            <button type="button" onclick="window.editSessionFeedback(window.currentRecapSessionId, document.getElementById('roomFeedbackResult'))" class="px-5 py-3 rounded-xl border border-theme text-sm font-semibold">Edit speech</button>
             <button onclick="window.downloadSessionCSV(window.currentRecapSessionId)" class="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-surface-container-low border border-theme hover:bg-surface-container-high text-on-surface text-sm font-semibold cursor-pointer hover-btn">
               <span class="material-symbols-outlined text-[18px]">table_view</span>
-              <span>Download .CSV Recap</span>
+                <span>Download .CSV Recap</span>
             </button>
-            <button onclick="window.downloadSessionPDF(window.currentRecapSessionId)" class="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-primary-container hover:bg-secondary-container text-white text-sm font-semibold shadow-md shadow-blue-600/20 cursor-pointer hover-btn">
+            <button data-preview-pdf onclick="window.downloadSessionPDF(window.currentRecapSessionId)" class="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-primary-container hover:bg-secondary-container text-white text-sm font-semibold shadow-md shadow-blue-600/20 cursor-pointer hover-btn">
               <span class="material-symbols-outlined text-[18px]">picture_as_pdf</span>
               <span>Download .PDF Recap</span>
             </button>
           </div>
+          <div id="roomFeedbackResult" class="text-left text-sm space-y-2"></div>
 
           <div class="pt-2">
             <a href="dashboard.html" class="inline-flex items-center gap-1.5 text-sm font-semibold text-primary hover:underline">

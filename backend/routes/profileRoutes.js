@@ -11,6 +11,7 @@ function formatUserProfile(user) {
     email: user.email,
     knownLanguage: user.knownLanguage || "English",
     targetLanguage: user.targetLanguage || "German (Deutsch)",
+    websiteLanguage: user.websiteLanguage || 'en',
     timezone: user.timezone || "Europe/Berlin (CET)",
     whisperEnabled: user.whisperEnabled !== false,
     autoRecapEnabled: user.autoRecapEnabled !== false,
@@ -24,7 +25,7 @@ function formatUserProfile(user) {
 router.get("/", protect, async (req, res) => {
   try {
     const user = await User.findById(req.user._id).select(
-      "name email knownLanguage targetLanguage timezone whisperEnabled autoRecapEnabled targetLevel allowHigherLevel allowLowerLevel"
+      "name email knownLanguage targetLanguage websiteLanguage timezone whisperEnabled autoRecapEnabled targetLevel allowHigherLevel allowLowerLevel"
     );
     if (!user) {
       return res.status(404).json({ message: "User not found." });
@@ -44,6 +45,7 @@ router.patch("/", protect, async (req, res) => {
       name,
       knownLanguage,
       targetLanguage,
+      websiteLanguage,
       timezone,
       whisperEnabled,
       autoRecapEnabled,
@@ -69,6 +71,7 @@ router.patch("/", protect, async (req, res) => {
     if (typeof targetLanguage === "string" && targetLanguage.trim()) {
       updates.targetLanguage = targetLanguage.trim().slice(0, 60);
     }
+    if (['en', 'de', 'es', 'fr', 'ja'].includes(websiteLanguage)) updates.websiteLanguage = websiteLanguage;
 
     if (typeof timezone === "string" && timezone.trim()) {
       updates.timezone = timezone.trim().slice(0, 60);
@@ -97,7 +100,7 @@ router.patch("/", protect, async (req, res) => {
       { $set: updates },
       { new: true, runValidators: true }
     ).select(
-      "name email knownLanguage targetLanguage timezone whisperEnabled autoRecapEnabled targetLevel allowHigherLevel allowLowerLevel"
+      "name email knownLanguage targetLanguage websiteLanguage timezone whisperEnabled autoRecapEnabled targetLevel allowHigherLevel allowLowerLevel"
     );
 
     res.json({

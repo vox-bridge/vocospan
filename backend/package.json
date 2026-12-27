@@ -134,7 +134,7 @@
     "wrappy": "^1.0.2"
   },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node --test ../tests/sessionTimeline.test.js ../tests/conversationContext.test.js ../tests/bookingWindows.test.js ../tests/feedbackQuality.test.js ../tests/sessionTopics.test.js ../tests/feedbackResponse.test.js",
     "build:css": "tailwindcss -i ./src/input.css -o ../frontend/tailwind.css --minify",
     "start": "node server.js",
     "dev": "node --watch server.js"

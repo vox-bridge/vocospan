@@ -64,7 +64,7 @@ async function callOpenAICompatible({ url, apiKey, model, messages, maxTokens = 
 }
 
 // Shared helper: tries Cloudflare Workers AI first, then Groq, then returns null
-async function callFreeLLM(messages, maxTokens = 180) {
+async function callFreeLLM(messages, maxTokens = 180, validate = null) {
   const cfAccount = process.env.CLOUDFLARE_ACCOUNT_ID;
   const cfToken = process.env.CLOUDFLARE_API_TOKEN;
   if (cfAccount && cfToken && cfToken !== "your_cloudflare_api_token") {
@@ -76,6 +76,7 @@ async function callFreeLLM(messages, maxTokens = 180) {
         messages,
         maxTokens,
       });
+      if (validate && !validate(text)) throw new Error('Unusable model response');
       return { text, source: "cloudflare" };
     } catch (err) {
       console.warn("Cloudflare Workers AI failed, trying backup:", err.message);
@@ -92,6 +93,7 @@ async function callFreeLLM(messages, maxTokens = 180) {
         messages,
         maxTokens,
       });
+      if (validate && !validate(text)) throw new Error('Unusable model response');
       return { text, source: "groq" };
     } catch (err) {
       console.warn("Groq fallback failed:", err.message);
@@ -173,14 +175,14 @@ router.post("/whisper", protect, async (req, res) => {
 
     const round = phase === "warmup" ? 0 : phase === "round2" ? 2 : 1;
     const context = conversationContext(session.transcript, round);
-    if (!context) {
+    if (!context && (mode !== 'manual' || !cleanUtterance)) {
       return res.status(422).json({ message: "Waiting for speech from both participants before suggesting a continuation." });
     }
     const topic = phase === "round2" ? session.round2Topic : session.round1Topic;
     const userPrompt = `You are fluent in ${userKnown}, practicing ${activeTarget}.
 Current topic: ${topic || "Meet your partner"}.
 Recent conversation (speech transcripts, possibly imperfect):
-${context || "(no prior transcript)"}
+${context || "(No reliable conversation history. Respond only to the user's explicit request; ask for context if needed.)"}
 Latest words: "${cleanUtterance || "(no recent words)"}"
 Suggest exactly one natural next sentence or question for the requesting speaker to say, in ${activeTarget}. Continue the actual topic and latest turn. Do not correct grammar, repeat an earlier sentence, or invent facts. If context is unclear, ask a short relevant clarification. The requesting speaker is ${req.user.name}. Optional request: "${mode === "manual" ? cleanUtterance : ""}".`;
     const llmResult = await callFreeLLM(

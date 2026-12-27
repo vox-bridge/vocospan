@@ -20,14 +20,14 @@ const sessionSchema = new mongoose.Schema(
     round1Topic: { type: String, default: "" },
     round2Topic: { type: String, default: "" },
     participantLanguages: [{ user: { type: mongoose.Schema.Types.ObjectId, ref: "User" }, round1: String, round2: String }],
-    feedback: [{ user: { type: mongoose.Schema.Types.ObjectId, ref: "User" }, reviewVersion: Number, corrections: [{ original: String, suggested: String, explanation: String }], tips: [String], createdAt: { type: Date, default: Date.now } }],
+    feedback: [{ user: { type: mongoose.Schema.Types.ObjectId, ref: "User" }, reviewVersion: Number, partial: { type: Boolean, default: false }, corrections: [{ original: String, suggested: String, explanation: String }], tips: [String], createdAt: { type: Date, default: Date.now } }],
     timeline: {
       warmupStartAt: Date,
       round1StartAt: Date,
       round2StartAt: Date,
       goodbyeStartAt: Date,
       endAt: Date,
-      phaseDurationSeconds: { type: Number, default: 900 },
+      phaseDurationSeconds: Number,
     },
     utcStart: {
       type: Date,
@@ -46,9 +46,12 @@ const sessionSchema = new mongoose.Schema(
     ],
     status: {
       type: String,
-      enum: ["scheduled", "active", "completed"],
+      enum: ["scheduled", "active", "completed", "cancelled"],
       default: "scheduled",
     },
+    cancelledBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    replacementSessionId: { type: mongoose.Schema.Types.ObjectId, ref: 'Session', default: null },
+    rematchPending: { type: Boolean, default: false },
     durationSeconds: {
       type: Number,
       default: 0,
@@ -61,6 +64,7 @@ const sessionSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    personalSummaries: [{ user: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }, text: String }],
     aiCues: [
       {
         category: String,

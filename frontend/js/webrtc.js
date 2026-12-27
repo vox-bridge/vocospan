@@ -44,6 +44,30 @@
   let roomReady = false;
   let transcriptQueue = Promise.resolve();
   let scheduledRetry = null;
+  let currentTopic = '';
+
+  function showTopic(state, open = false) {
+    const panel = document.getElementById('roomTopicPanel');
+    const dialog = document.getElementById('roomTopicDialog');
+    if (!panel || !dialog) return;
+    const speaking = ['round1', 'round2'].includes(state.phase) && !!state.topic;
+    panel.hidden = !speaking;
+    if (!speaking) { currentTopic = ''; if (dialog.open) dialog.close(); return; }
+    if (currentTopic === state.topic && !open) return;
+    currentTopic = state.topic;
+    const label = `Speaking topic · ${state.language || ''}`;
+    document.getElementById('roomTopicRound').textContent = label;
+    document.getElementById('roomTopicText').textContent = currentTopic;
+    document.getElementById('roomTopicDialogRound').textContent = label;
+    document.getElementById('roomTopicDialogTitle').textContent = currentTopic;
+    if (open && !dialog.open) dialog.showModal();
+  }
+  document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('roomTopicOpen')?.addEventListener('click', () => {
+      const dialog = document.getElementById('roomTopicDialog');
+      if (currentTopic && dialog && !dialog.open) dialog.showModal();
+    });
+  });
 
   function escapeHtml(value) {
     return String(value ?? "")
@@ -231,7 +255,7 @@
         body: JSON.stringify({ text: clean }),
       });
     } catch {
-      // Non-blocking: never interrupt the live call
+      showBanner('Speech context could not be saved. AI hints may be incomplete.', 'warn');
     }
   }
 
@@ -575,8 +599,8 @@
     }
   }
 
-  function closePeerConnection() {
-    pendingIceCandidates = [];
+  function closePeerConnection(clearCandidates = true) {
+    if (clearCandidates) pendingIceCandidates = [];
     if (peerConnection) {
       peerConnection.onicecandidate = null;
       peerConnection.ontrack = null;
@@ -591,7 +615,7 @@
   }
 
   function createPeerConnection(isOfferer = false) {
-    closePeerConnection();
+    closePeerConnection(false);
     const pc = new RTCPeerConnection({ iceServers, iceCandidatePoolSize: 2 });
     peerConnection = pc;
 
@@ -647,6 +671,13 @@
       } else if (state === "failed") {
         setConnectionStatus("error", "Audio connection failed");
         setPartnerBadge("Disconnected");
+        if (isOfferer && !callEnded && socket?.connected) {
+          pc.createOffer({ iceRestart: true }).then(async offer => {
+            if (peerConnection !== pc || pc.signalingState !== 'stable') return;
+            await pc.setLocalDescription(offer);
+            socket?.emit('webrtc-offer', { sessionId, offer });
+          }).catch(err => console.warn('Audio reconnection failed:', err));
+        }
       }
     };
 
@@ -681,7 +712,7 @@
 
     if (titleEl) titleEl.textContent = `${session.targetLanguage} — ${modeLabel}`;
     if (metaEl) metaEl.textContent = `Scheduled slot: ${session.slotLabel}`;
-    roomOpensAt = new Date(new Date(session.utcStart).getTime() - 3 * 60 * 1000);
+    roomOpensAt = new Date(new Date(session.utcStart).getTime() - 2 * 60 * 1000);
     renderSessionTimeline(session);
     if (codeBadge) codeBadge.textContent = `#${session.roomCode}`;
     if (partnerNameEl) {
@@ -703,7 +734,7 @@
   function renderSessionTimeline(session) {
     const meta = document.getElementById("roomSessionMeta");
     const timeline = session.timeline || {};
-    const starts = new Date(timeline.warmupStartAt || new Date(session.utcStart).getTime() - 180000).getTime();
+    const starts = new Date(timeline.warmupStartAt || new Date(session.utcStart).getTime() - 120000).getTime();
     const tick = () => {
       if (phaseRequestPending || callEnded) return;
       const now = Date.now();
@@ -717,6 +748,7 @@
       phaseRequestPending = true;
       window.apiFetch(`/sessions/${sessionId}/phase`, { method: "POST", body: "{}" }).then((state) => {
         const changed = state.phase !== activeSpeakingPhase || phaseLanguage !== state.language;
+        showTopic(state, changed);
         if (changed) {
           const previous = activeSpeakingPhase;
           activeSpeakingPhase = state.phase;
@@ -729,8 +761,8 @@
             button.classList.toggle("hidden", state.phase === "goodbye" || state.phase === "complete");
           });
           if (recognition) { stopSpeechRecognition(); if (["warmup", "round1", "round2"].includes(state.phase)) startSpeechRecognition(); }
-          if (previous !== state.phase && state.phase === "round1") showBanner("Call started — " + (state.topic || "Begin speaking"), "info");
-          if (previous !== state.phase && state.phase === "round2") showBanner("Language 2 — " + (state.topic || "Next topic"), "info");
+          if (previous !== state.phase && state.phase === "round1") showBanner("Call started", "info");
+          if (previous !== state.phase && state.phase === "round2") showBanner("Language 2 started", "info");
           if (state.phase === "goodbye") showBanner("Goodbye session started.", "info");
           if (state.phase === "complete" && !callEnded) finalizeCallUI("The speaking session is complete.");
           if (state.phase === "round1" || state.phase === "round2") setTimeout(hideBanner, 4500);
@@ -931,6 +963,9 @@
           recap?.recapSummary ||
           `Completed ${dur} with ${recap?.cueCount || 0} saved whisper cue(s). Use .CSV or .PDF below to review your notes.`;
       }
+      if (autoRecapEnabled && window.reviewSessionFeedback) {
+        window.reviewSessionFeedback(sessionId, document.getElementById('roomFeedbackResult'));
+      }
     } catch {
       if (summaryAiText) {
         summaryAiText.textContent =
@@ -979,7 +1014,11 @@
     speechRestartBlocked = false;
     const ok = await requestMicrophone();
     if (ok && peerConnection && socket && sessionId) {
-      localStream.getTracks().forEach((t) => peerConnection.addTrack(t, localStream));
+      for (const track of localStream.getAudioTracks()) {
+        const sender = peerConnection.getSenders().find(s => s.track?.kind === 'audio' || !s.track);
+        if (sender) await sender.replaceTrack(track);
+        else peerConnection.addTrack(track, localStream);
+      }
       try {
         const offer = await peerConnection.createOffer();
         await peerConnection.setLocalDescription(offer);
@@ -1059,12 +1098,35 @@
       return;
     }
 
+    let checkingBooking = false;
+    let lastBookingCheck = 0;
+    async function checkCancelledBooking() {
+      if (checkingBooking || Date.now() - lastBookingCheck < 10000) return;
+      checkingBooking = true;
+      lastBookingCheck = Date.now();
+      try {
+        const state = await window.apiFetch(`/sessions/${sessionId}/booking-state`);
+        if (state.status !== 'cancelled' || state.rematchPending) return;
+        clearInterval(scheduledRetry);
+        const key = `vocospan-cancel-${user.id || user._id}-${sessionId}`;
+        sessionStorage.setItem(key, 'seen');
+        if (state.replacementSessionId) {
+          alert('Your partner cancelled. You have been matched with another speaker for the same slot.');
+          window.location.replace(`room.html?sessionId=${state.replacementSessionId}`);
+        } else {
+          alert('This booking was cancelled.');
+          window.location.replace('dashboard.html');
+        }
+      } catch {} finally { checkingBooking = false; }
+    }
+
     function scheduleOpening(opensAt) {
       roomOpensAt = new Date(opensAt);
       document.getElementById("roomLiveStage")?.classList.add("hidden");
       const panel = document.getElementById("scheduledLeavePanel");
       panel?.classList.remove("hidden");
       const countdown = () => {
+        checkCancelledBooking();
         const seconds = Math.max(0, Math.ceil((+roomOpensAt - Date.now()) / 1000));
         if (panel) panel.querySelector("p").textContent = seconds ? `Room opens in ${Math.floor(seconds / 60)}m ${seconds % 60}s` : "Opening your room…";
         if (!seconds) { clearInterval(scheduledRetry); scheduledRetry = null; openRoom(); }
@@ -1079,7 +1141,7 @@
       await loadUserPreferences();
       const data = await window.apiFetch(`/sessions/${sessionId}/authorize`);
       sessionData = data.session;
-      const opensAt = new Date(+new Date(sessionData.utcStart) - 180000);
+      const opensAt = new Date(sessionData.timeline?.warmupStartAt || +new Date(sessionData.utcStart) - 120000);
       if (Date.now() < +opensAt) { scheduleOpening(opensAt); return; }
       document.getElementById("roomLiveStage")?.classList.remove("hidden");
       document.getElementById("scheduledLeavePanel")?.classList.add("hidden");
@@ -1094,6 +1156,7 @@
         scheduleOpening(err.opensAt);
         return;
       }
+      await checkCancelledBooking();
       setConnectionStatus("error", "Could not open room");
       showBanner(err.message || "Could not open room.", "error", "Retry", openRoom);
     }

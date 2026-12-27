@@ -37,33 +37,157 @@
     if (!id) {
       throw new Error("No session recap selected.");
     }
-    const { recap } = await window.apiFetch(`/sessions/${id}/recap`);
+    const { recap, autoFeedbackEnabled } = await window.apiFetch(`/sessions/${id}/recap`);
+    if (!recap.feedback && autoFeedbackEnabled) {
+      const { feedback } = await automaticFeedback(id);
+      recap.feedback = feedback;
+    }
     return recap;
+  }
+
+  function splitReviewSentences(lines, language) {
+    const locales = { German: "de", Spanish: "es", French: "fr", Japanese: "ja", English: "en" };
+    const locale = locales[Object.keys(locales).find(name => String(language || "").startsWith(name))];
+    let segmenter;
+    try { segmenter = new Intl.Segmenter(locale, { granularity: "sentence" }); } catch {}
+    return (Array.isArray(lines) ? lines : []).flatMap(line => {
+      const text = String(line || "").trim();
+      if (!text) return [];
+      return segmenter
+        ? Array.from(segmenter.segment(text), part => part.segment.trim()).filter(Boolean)
+        : text.split(/(?<=[.!?。！？])\s+/u).map(part => part.trim()).filter(Boolean);
+    });
   }
 
   async function reviewSpeech(sessionId) {
     const { lines, language } = await window.apiFetch(`/sessions/${sessionId}/speech-review`);
+    const sentences = splitReviewSentences(lines, language).map(text => ({ text, removed: false }));
     const dialog = document.createElement("dialog");
-    dialog.className = "rounded-2xl bg-surface-container text-on-surface p-6 w-[min(90vw,540px)] border border-theme";
+    dialog.className = "speech-editor";
+    dialog.setAttribute("aria-labelledby", "speech-editor-title");
     dialog.innerHTML = `
-      <h2 class="text-lg font-bold">Review your speech</h2>
-      <p class="text-sm my-3">Speech recognition can mishear you. Remove or edit anything you didn’t say. Only confirmed words will be used for feedback.</p>
-      <p class="text-xs mb-2" data-language></p>
-      <textarea rows="9" class="w-full rounded-xl border border-theme bg-surface text-on-surface p-3 text-sm"></textarea>
-      <div class="flex gap-3 justify-end mt-4">
-        <button type="button" data-cancel class="px-4 py-2 rounded-xl border border-theme">Cancel</button>
-        <button type="button" data-confirm class="px-4 py-2 rounded-xl bg-primary-container text-white">Confirm &amp; generate</button>
-      </div>`;
-    dialog.querySelector("[data-language]").textContent = `Practice language: ${language || "your target language"} · One utterance per line`;
-    const input = dialog.querySelector("textarea");
-    input.value = (lines || []).join("\n");
+      <header class="speech-editor-header">
+        <div class="speech-editor-eyebrow">Speech review</div>
+        <h2 id="speech-editor-title">Review your speech</h2>
+        <p>Check individual sentences before generating feedback. Edit anything misheard or remove speech you didn’t say.</p>
+        <div class="speech-editor-language" data-language></div>
+      </header>
+      <div class="speech-editor-list" data-list></div>
+      <footer class="speech-editor-footer">
+        <span class="speech-editor-count" data-count aria-live="polite"></span>
+        <div class="speech-editor-actions">
+          <button type="button" data-cancel>Cancel</button>
+          <button type="button" class="speech-editor-primary" data-confirm>Confirm &amp; generate</button>
+        </div>
+      </footer>`;
+    dialog.querySelector("[data-language]").textContent = language || "";
+    dialog.querySelector("[data-language]").setAttribute("data-i18n-ignore", "");
+    const list = dialog.querySelector("[data-list]");
+    const confirmButton = dialog.querySelector("[data-confirm]");
+    const icons = {
+      edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m15 5 4 4M4 20l4.5-1 12-12a2.1 2.1 0 0 0-3-3l-12 12L4 20Z" stroke-linejoin="round"/></svg>',
+      delete: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 10v7m4-7v7" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+    };
+    let editing = -1;
+    function updateCount() {
+      const count = sentences.filter(item => !item.removed && item.text.trim()).length;
+      dialog.querySelector("[data-count]").textContent = `${count} / ${sentences.length}`;
+      confirmButton.disabled = !count || editing !== -1;
+    }
+    function render(focusIndex = -1) {
+      list.replaceChildren();
+      if (!sentences.length) {
+        const empty = document.createElement("p");
+        empty.className = "speech-editor-empty";
+        empty.textContent = "No speech was captured for this session.";
+        list.appendChild(empty);
+      }
+      sentences.forEach((item, index) => {
+        const row = document.createElement("div");
+        row.className = "speech-editor-row" + (item.removed ? " is-removed" : "");
+        const number = document.createElement("span");
+        number.className = "speech-editor-number";
+        number.textContent = String(index + 1).padStart(2, "0");
+        row.appendChild(number);
+        const content = document.createElement("div");
+        content.className = "speech-editor-content";
+        row.appendChild(content);
+        if (item.removed) {
+          const label = document.createElement("span");
+          label.textContent = "Sentence removed";
+          content.appendChild(label);
+          const undo = document.createElement("button");
+          undo.type = "button";
+          undo.className = "speech-editor-undo";
+          undo.textContent = "Undo";
+          undo.onclick = () => { item.removed = false; render(index); };
+          row.appendChild(undo);
+        } else if (editing === index) {
+          const input = document.createElement("textarea");
+          input.value = item.text;
+          input.rows = 3;
+          input.setAttribute("aria-label", "Edit sentence");
+          content.appendChild(input);
+          const actions = document.createElement("div");
+          actions.className = "speech-editor-inline";
+          const cancel = document.createElement("button");
+          cancel.type = "button";
+          cancel.textContent = "Cancel";
+          cancel.onclick = () => { editing = -1; render(index); };
+          const save = document.createElement("button");
+          save.type = "button";
+          save.textContent = "Save";
+          save.className = "speech-editor-primary";
+          save.onclick = () => {
+            const value = input.value.trim();
+            if (!value) { input.focus(); return; }
+            item.text = value;
+            editing = -1;
+            render(index);
+          };
+          actions.append(cancel, save);
+          content.appendChild(actions);
+        } else {
+          const text = document.createElement("p");
+          text.setAttribute("data-i18n-ignore", "");
+          text.textContent = item.text;
+          content.appendChild(text);
+          const actions = document.createElement("div");
+          actions.className = "speech-editor-row-actions";
+          for (const [kind, label] of [["edit", "Edit sentence"], ["delete", "Remove sentence"]]) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "speech-editor-icon";
+            button.title = label;
+            button.setAttribute("aria-label", label);
+            button.innerHTML = icons[kind];
+            button.disabled = editing !== -1;
+            button.onclick = () => {
+              if (kind === "edit") editing = index;
+              else item.removed = true;
+              render(index);
+            };
+            actions.appendChild(button);
+          }
+          row.appendChild(actions);
+        }
+        list.appendChild(row);
+        if (index === focusIndex) {
+          const target = row.querySelector("textarea, .speech-editor-icon, .speech-editor-undo");
+          if (target) target.focus();
+        }
+      });
+      updateCount();
+    }
+    render();
     document.body.appendChild(dialog);
     return new Promise(resolve => {
       let confirmed = null;
       dialog.querySelector("[data-cancel]").onclick = () => dialog.close();
-      dialog.querySelector("[data-confirm]").onclick = () => {
-        const words = input.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-        if (!words.length) { input.focus(); return; }
+      confirmButton.onclick = () => {
+        if (editing !== -1) return;
+        const words = sentences.filter(item => !item.removed).map(item => item.text.trim()).filter(Boolean);
+        if (!words.length) return;
         confirmed = words;
         dialog.close();
       };
@@ -102,16 +226,11 @@
     }
 
     lines.push("");
-    lines.push(["Transcript"].map(csvCell).join(","));
-    lines.push(["Round", "Speaker", "Utterance"].map(csvCell).join(","));
-
-    if ((recap.transcript || []).length > 0) {
-      recap.transcript.forEach((t) => {
-        lines.push([`Round ${t.round || 1}`, t.speaker || "Speaker", t.text || ""].map(csvCell).join(","));
-      });
-    } else {
-      lines.push(["No transcript captured", ""].map(csvCell).join(","));
-    }
+    lines.push(['Personal feedback'].map(csvCell).join(','));
+    lines.push(['What you said', 'Suggestion', 'Why'].map(csvCell).join(','));
+    (recap.feedback?.corrections || []).forEach(c => lines.push([c.original, c.suggested, c.explanation].map(csvCell).join(',')));
+    lines.push(['Next conversation'].map(csvCell).join(','));
+    (recap.feedback?.tips || []).forEach(t => lines.push([t].map(csvCell).join(',')));
 
     // UTF-8 BOM ensures Excel renders German/French/Spanish/Japanese characters properly
     return "\uFEFF" + lines.join("\r\n");
@@ -214,12 +333,13 @@
   };
 
   window.downloadSessionPDF = async function (sessionId) {
+    const win = window.open('', '_blank', 'width=900,height=720');
     try {
+      if (win) win.document.body.textContent = 'Preparing recap…';
       let recap = await fetchRecapData(sessionId);
       const html = buildPrintableReportHtml(recap);
 
       // Try popup print view first; fall back to hidden iframe if popups are blocked
-      const win = window.open("", "_blank", "width=900,height=720");
       if (win) {
         win.document.open();
         win.document.write(html);
@@ -246,8 +366,54 @@
         setTimeout(() => document.body.removeChild(iframe), 1000);
       }, 250);
     } catch (err) {
+      if (win) win.close();
       alert(err.message || "Could not export PDF recap.");
     }
+  };
+
+  const feedbackRequests = new Map();
+  function automaticFeedback(id) {
+    if (!feedbackRequests.has(id)) {
+      const request = window.apiFetch(`/sessions/${id}/feedback`, { method: 'POST', body: '{}' })
+        .finally(() => feedbackRequests.delete(id));
+      feedbackRequests.set(id, request);
+    }
+    return feedbackRequests.get(id);
+  }
+  function renderFeedback(output, feedback, id) {
+    if (!feedback) {
+      output.innerHTML = '<p>Not enough saved speech for personal feedback.</p><p><strong>Practice tip</strong> Try explaining a recent experience in a few complete sentences, then ask your partner a follow-up question.</p>';
+      return;
+    }
+    output.innerHTML = (feedback.corrections || []).map(c => `<p><strong>${escapeHtml(c.original)}</strong> → ${escapeHtml(c.suggested)}<br>${escapeHtml(c.explanation)}</p>`).join('') || '<p>No clear corrections identified.</p>';
+    output.innerHTML += `<p><strong>Next conversation</strong></p><ul>${(feedback.tips || []).map(t => `<li>${escapeHtml(t)}</li>`).join('')}</ul>`;
+    if (feedback.partial && id) {
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.textContent = 'Some speech could not be analysed. Retry feedback';
+      retry.className = 'text-primary underline';
+      retry.addEventListener('click', () => window.reviewSessionFeedback(id, output));
+      output.append(retry);
+    }
+  }
+  window.reviewSessionFeedback = async function (id, output) {
+    if (!id || !output) return;
+    try {
+      output.textContent = 'Preparing feedback…';
+      const { feedback } = await automaticFeedback(id);
+      renderFeedback(output, feedback, id);
+    } catch (error) { output.textContent = error.message || 'Feedback unavailable.'; }
+  };
+  window.editSessionFeedback = async function (id, output) {
+    try {
+      const confirmedLines = await reviewSpeech(id);
+      if (!confirmedLines) return;
+      output.textContent = 'Preparing feedback…';
+      const { feedback } = await window.apiFetch(`/sessions/${id}/feedback`, {
+        method: 'POST', body: JSON.stringify({ confirmed: true, confirmedLines })
+      });
+      renderFeedback(output, feedback, id);
+    } catch (error) { output.textContent = error.message || 'Feedback unavailable.'; }
   };
 
   window.loadDashboardRecaps = async function () {
@@ -255,7 +421,14 @@
     if (!listEl) return;
 
     try {
-      const { recaps = [], stats = {} } = await window.apiFetch("/sessions/recaps");
+      const first = await window.apiFetch('/sessions/recaps');
+      const { recaps = [], stats = {}, autoFeedbackEnabled = true } = first;
+      let more = first.hasMore;
+      while (more) {
+        const page = await window.apiFetch(`/sessions/recaps?offset=${recaps.length}`);
+        recaps.push(...(page.recaps || []));
+        more = page.hasMore && (page.recaps || []).length > 0;
+      }
 
       const minsEl = document.getElementById("statMinutes");
       const sessionsEl = document.getElementById("statSessions");
@@ -295,7 +468,8 @@
                   </div>
                 </div>
                 <div class="flex items-center gap-2 shrink-0">
-                  <button type="button" data-feedback="${safeId}" class="px-3 py-2 rounded-xl border border-theme text-xs font-semibold cursor-pointer">Review feedback</button>
+                  <button type="button" data-feedback="${safeId}" class="px-3 py-2 rounded-xl border border-theme text-xs font-semibold cursor-pointer">Show feedback</button>
+                  <button type="button" data-edit-speech="${safeId}" class="px-3 py-2 rounded-xl border border-theme text-xs cursor-pointer">Edit speech</button>
                   <button type="button" data-export-csv="${safeId}" class="px-3.5 py-2 rounded-xl bg-surface-container border border-theme hover:bg-surface-container-high text-on-surface text-xs font-semibold cursor-pointer hover-btn">
                     .CSV
                   </button>
@@ -312,24 +486,21 @@
       listEl.querySelectorAll("[data-export-csv]").forEach((btn) => {
         btn.addEventListener("click", () => window.downloadSessionCSV(btn.dataset.exportCsv));
       });
-      listEl.querySelectorAll("[data-feedback]").forEach(btn => {
-        btn.addEventListener("click", async () => {
-          const output = listEl.querySelector(`[data-feedback-result="${btn.dataset.feedback}"]`);
-          btn.disabled = true;
-          try {
-            const confirmedLines = await reviewSpeech(btn.dataset.feedback);
-            if (!confirmedLines) return;
-            output.textContent = "Preparing feedback…";
-            const { feedback } = await window.apiFetch(`/sessions/${btn.dataset.feedback}/feedback`, {
-              method: "POST", body: JSON.stringify({ confirmed: true, confirmedLines })
-            });
-            output.innerHTML = (feedback.corrections || []).map(c => `<p><strong>${escapeHtml(c.original)}</strong> → ${escapeHtml(c.suggested)}<br>${escapeHtml(c.explanation)}</p>`).join("") +
-              `<p><strong>Next conversation</strong></p><ul>${(feedback.tips || []).map(t => `<li>${escapeHtml(t)}</li>`).join("")}</ul>`;
-            if (!feedback.corrections?.length) output.insertAdjacentHTML("afterbegin", "<p>No clear corrections identified.</p>");
-          } catch (error) { output.textContent = error.message || "Feedback unavailable."; }
-          finally { btn.disabled = false; }
-        });
+      const outputFor = id => listEl.querySelector(`[data-feedback-result="${id}"]`);
+      listEl.querySelectorAll('[data-feedback]').forEach(btn => {
+        btn.addEventListener('click', () => window.reviewSessionFeedback(btn.dataset.feedback, outputFor(btn.dataset.feedback)));
       });
+      listEl.querySelectorAll('[data-edit-speech]').forEach(btn => {
+        btn.addEventListener('click', () => window.editSessionFeedback(btn.dataset.editSpeech, outputFor(btn.dataset.editSpeech)));
+      });
+      recaps.filter(r => r.feedback).forEach(r => renderFeedback(outputFor(r.id), r.feedback, r.id));
+      // Backfill older calls sequentially without blocking the dashboard.
+      if (autoFeedbackEnabled) (async () => {
+        for (const recap of recaps.filter(r => !r.feedback)) {
+          if (!listEl.isConnected) break;
+          await window.reviewSessionFeedback(recap.id, outputFor(recap.id));
+        }
+      })();
       listEl.querySelectorAll("[data-export-pdf]").forEach((btn) => {
         btn.addEventListener("click", () => window.downloadSessionPDF(btn.dataset.exportPdf));
       });

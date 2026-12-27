@@ -24,6 +24,7 @@ window.checkCurrentUser = async function (force = false) {
       const data = await window.apiFetch("/auth/me");
       const user = data?.user || (data?.id || data?._id ? data : null);
       window.currentUser = user;
+      if (user) window.dispatchEvent(new Event('vocospan-user-ready'));
       return user;
     } catch {
       window.currentUser = null;
@@ -105,7 +106,7 @@ window.hydrateUserUI = function (user) {
     const match = Array.from(tzSelect.options).find(
       (opt) => opt.value === user.timezone || opt.value.includes(user.timezone)
     );
-    if (match) tzSelect.value = match.value;
+    if (match) { tzSelect.value = match.value; tzSelect.dispatchEvent(new Event('vox-select-sync')); }
   }
 };
 

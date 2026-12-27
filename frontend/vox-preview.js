@@ -125,7 +125,7 @@
     el.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + path + '</svg>';
   });
   body.append(sidebar, top, dashboard, room, pdf);
-  const targets = ['.preview-dashboard h1', '.preview-dashboard #readyToJoinList button', '#roomUserCard', '.vox-ai-panel', '#roomSummaryView button:nth-of-type(2)'];
+  const targets = ['.preview-dashboard h1', '.preview-dashboard #readyToJoinList button', '#roomUserCard', '.vox-ai-panel', '#roomSummaryView [data-preview-pdf]'];
   const cue = room.querySelector('.preview-cue strong');
   let typing = 0;
   const phrase = 'Was hat dir in Berlin am besten gefallen?';
@@ -217,4 +217,10 @@
     }
   };
   parent.dispatchEvent(new Event('vox-preview-ready'));
-})().catch(() => { document.body.textContent = 'Preview unavailable'; });
+})().catch(() => {
+  document.body.textContent = '';
+  const retry = document.createElement('button');
+  retry.textContent = 'Preview unavailable — retry';
+  retry.addEventListener('click', () => location.reload());
+  document.body.append(retry);
+});

@@ -29,6 +29,7 @@ const userSchema = new mongoose.Schema(
       type: String,
       default: "German (Deutsch)",
     },
+    websiteLanguage: { type: String, enum: ['en', 'de', 'es', 'fr', 'ja'], default: 'en' },
     targetLevel: { type: String, enum: ["A1", "A2", "B1", "B2", "C1", "C2"], default: "B1" },
     allowHigherLevel: { type: Boolean, default: false },
     allowLowerLevel: { type: Boolean, default: false },

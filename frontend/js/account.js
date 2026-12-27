@@ -5,7 +5,7 @@
     const match = Array.from(el.options).find(
       (opt) => opt.value === value || opt.value.includes(value) || value.includes(opt.value)
     );
-    if (match) el.value = match.value;
+    if (match) { el.value = match.value; el.dispatchEvent(new Event('vox-select-sync')); }
   }
 
   function showSaveStatus(message, isError = false) {
@@ -34,7 +34,7 @@
       setSelectMatch("accountTimezone", user.timezone);
       setSelectMatch("accountKnownLang", user.knownLanguage);
       setSelectMatch("accountTargetLang", user.targetLanguage);
-      const level = document.getElementById("accountTargetLevel"); if (level) level.value = user.targetLevel || "B1";
+      const level = document.getElementById("accountTargetLevel"); if (level) { level.value = user.targetLevel || "B1"; level.dispatchEvent(new Event('vox-select-sync')); }
       const higher = document.getElementById("accountAllowHigher"); if (higher) higher.checked = user.allowHigherLevel === true;
       const lower = document.getElementById("accountAllowLower"); if (lower) lower.checked = user.allowLowerLevel === true;
 

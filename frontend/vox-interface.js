@@ -460,6 +460,7 @@
     });
     document.addEventListener('pointerdown', event => { if (!wrapper.contains(event.target)) close(); });
     select.addEventListener('change', sync);
+    select.addEventListener('vox-select-sync', sync);
     new MutationObserver(sync).observe(select, { childList: true, subtree: true, characterData: true });
     window.addEventListener('load', sync);
     document.addEventListener('DOMContentLoaded', sync);

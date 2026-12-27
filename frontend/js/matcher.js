@@ -8,7 +8,7 @@ function zonedIso(wallTime, zone) {
 function makeSlotChoices(select, timezone) {
   if (!select) return;
   const zone = zoneId(timezone); const fmt = new Intl.DateTimeFormat(undefined, { timeZone: zone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-  const now = new Date(); const earliest = new Date(Math.ceil((now.getTime() + 3 * 60_000) / (30 * 60_000)) * 30 * 60_000); const options = [];
+  const now = new Date(); const earliest = new Date(Math.ceil((now.getTime() + 2 * 60_000) / (30 * 60_000)) * 30 * 60_000); const options = [];
   for (let day = 0; day < 8; day++) for (let mins = 6 * 60; mins <= 22 * 60; mins += 30) {
     const date = new Date(now.getTime() + day * 86400_000); const parts = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(date); const p = Object.fromEntries(parts.map(x => [x.type, x.value]));
     const wall = `${p.year}-${p.month}-${p.day}T${String(Math.floor(mins / 60)).padStart(2,"0")}:${String(mins % 60).padStart(2,"0")}`; const iso = zonedIso(wall, zone); const instant = new Date(iso);
@@ -84,14 +84,33 @@ window.loadDashboardMatches = async function () {
   if (!readyCardContainer || !window.currentUser) return;
 
   try {
-    const [{ sessions }, { slots }] = await Promise.all([
+    const [{ sessions, cancellations = [] }, { slots }] = await Promise.all([
       window.apiFetch("/sessions/upcoming"),
       window.apiFetch("/slots/my"),
     ]);
+    for (const change of cancellations) {
+      const key = `vocospan-cancel-${window.currentUser.id || window.currentUser._id}-${change._id}`;
+      if (sessionStorage.getItem(key)) continue;
+      sessionStorage.setItem(key, 'seen');
+      if (change.replacementSessionId && sessions.some(s => s.id === change.replacementSessionId)) {
+        alert('Your partner cancelled. You have been matched with another speaker for the same slot.');
+        window.location.href = `room.html?sessionId=${change.replacementSessionId}`;
+        return;
+      }
+      alert('Your partner cancelled. Your booking has been cancelled too.');
+    }
     const profileData = await window.apiFetch("/profile").catch(() => null);
     if (profileData?.user) {
       const u = profileData.user;
-      const level = document.getElementById("dashTargetLevel"); if (level && !level.dataset.userEdited) level.value = u.targetLevel || "B1";
+      for (const [id, value] of [['dashKnownLang', u.knownLanguage], ['dashTargetLang', u.targetLanguage], ['dashSingleLang', u.targetLanguage], ['dashTimezone', u.timezone]]) {
+        const el = document.getElementById(id);
+        if (el && value && !el.dataset.userEdited && Array.from(el.options).some(o => o.value === value)) {
+          const changed = el.value !== value;
+          el.value = value;
+          if (changed) el.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      }
+      const level = document.getElementById("dashTargetLevel"); if (level && !level.dataset.userEdited && level.value !== (u.targetLevel || 'B1')) { level.value = u.targetLevel || 'B1'; level.dispatchEvent(new Event('change', { bubbles: true })); }
       const higher = document.getElementById("dashAllowHigher"); if (higher && !higher.dataset.userEdited) higher.checked = u.allowHigherLevel === true;
       const lower = document.getElementById("dashAllowLower"); if (lower && !lower.dataset.userEdited) lower.checked = u.allowLowerLevel === true;
     }
@@ -109,9 +128,9 @@ window.loadDashboardMatches = async function () {
             <div class="font-semibold text-on-surface text-sm">${s.partnerName} (${s.targetLanguage})</div>
       <div class="text-xs text-on-surface-variant">${s.mode} • ${s.levelSummary || "B1 ↔ B1"} • ${s.slotLabel} • Room #${s.roomCode}</div>
           </div>
-          <a href="room.html?sessionId=${s.id}" class="px-4 py-2 rounded-lg bg-primary-container hover:bg-secondary-container text-white text-xs font-semibold text-center cursor-pointer hover-btn">
+          <div class="flex flex-wrap gap-2"><a href="room.html?sessionId=${s.id}" class="px-4 py-2 rounded-lg bg-primary-container hover:bg-secondary-container text-white text-xs font-semibold text-center cursor-pointer hover-btn">
             Join Call →
-          </a>
+          </a>${Date.now() < +(s.timeline?.warmupStartAt ? new Date(s.timeline.warmupStartAt) : new Date(+new Date(s.utcStart) - 120000)) ? `<button type="button" onclick="window.cancelMatchedSlot('${s.id}')" class="px-4 py-2 rounded-lg border border-theme text-xs font-semibold">Cancel booking</button>` : ''}</div>
         </div>`
       )
       .join("");
@@ -144,15 +163,22 @@ window.cancelOpenSlot = async function (slotId) {
   await window.loadDashboardMatches();
 };
 
+window.cancelMatchedSlot = async function (sessionId) {
+  if (!confirm('Cancel this booking? Your partner will be rematched if possible, otherwise their booking will be cancelled.')) return;
+  try {
+    await window.apiFetch(`/slots/session/${sessionId}/cancel`, { method: 'POST', body: '{}' });
+    await window.loadDashboardMatches();
+  } catch (error) { alert(error.message || 'Could not cancel booking.'); }
+};
+
 window.joinLatestActiveCall = async function () {
-  if (window.latestUpcomingSessionId) {
-    window.location.href = `room.html?sessionId=${window.latestUpcomingSessionId}`;
-    return;
-  }
   try {
     const { sessions } = await window.apiFetch("/sessions/upcoming");
-    if (sessions && sessions.length > 0) {
-      window.location.href = `room.html?sessionId=${sessions[0].id}`;
+    const now = Date.now();
+    const current = (sessions || []).find(s => s.timeline && +new Date(s.timeline.warmupStartAt) <= now && now < +new Date(s.timeline.endAt));
+    const next = current || (sessions || []).find(s => +new Date(s.utcStart) > now);
+    if (next) {
+      window.location.href = `room.html?sessionId=${next.id}`;
     } else {
       alert("No matched calls yet. Book a speaking slot first to pair with a partner.");
     }
@@ -168,5 +194,14 @@ document.addEventListener("DOMContentLoaded", async () => {
     const timezone = document.getElementById("dashTimezone"); const slot = document.getElementById("dashSlot");
     makeSlotChoices(slot, timezone?.value || window.currentUser?.timezone);
     timezone?.addEventListener("change", () => makeSlotChoices(slot, timezone.value));
+    let refreshing = false;
+    setInterval(async () => {
+      if (document.hidden || refreshing) return;
+      refreshing = true;
+      try { await window.loadDashboardMatches(); } finally { refreshing = false; }
+    }, 15000);
+    for (const id of ['dashKnownLang', 'dashTargetLang', 'dashSingleLang', 'dashTimezone']) {
+      document.getElementById(id)?.addEventListener('change', event => { event.target.dataset.userEdited = 'true'; });
+    }
   }
 });
