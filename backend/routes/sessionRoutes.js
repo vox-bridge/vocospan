@@ -3,8 +3,11 @@ const mongoose = require("mongoose");
 const Session = require("../models/session");
 const Slot = require("../models/slot");
 const { protect } = require("../middleware/authMiddleware");
-const { sessionPhase, sessionTimeline } = require("../sessionTimeline");
+const { sessionPhase, sessionTimeline, sessionRoundSeconds } = require("../sessionTimeline");
 const { callFreeLLM } = require("./aiRoutes");
+const { sentenceUnits, filterCorrections, learnerSpeech } = require('../feedbackQuality');
+const { parseFeedbackResponse, feedbackBatches } = require('../feedbackResponse');
+const User = require('../models/user');
 
 const router = express.Router();
 
@@ -40,8 +43,8 @@ function formatRecap(session, userId) {
     partnerTimezone: partner?.timezone || "UTC",
     durationSeconds: session.durationSeconds || 0,
     endedAt: session.endedAt || session.updatedAt,
-    recapSummary: session.recapSummary || "",
-    feedback: (session.feedback || []).find(f => String(f.user) === String(userId) && f.reviewVersion === 2) || null,
+    recapSummary: (session.personalSummaries || []).find(s => String(s.user) === String(userId))?.text || '',
+    feedback: (session.feedback || []).find(f => String(f.user) === String(userId) && f.reviewVersion === 4) || null,
     cueCount: privateCues.length,
     aiCues: privateCues,
     transcriptCount: (session.transcript || []).length,
@@ -49,9 +52,9 @@ function formatRecap(session, userId) {
   };
 }
 
-async function generateRecapSummary(session) {
-  const cues = session.aiCues || [];
-  const transcript = session.transcript || [];
+async function generateRecapSummary(session, userId) {
+  const cues = (session.aiCues || []).filter(c => String(c.user) === String(userId));
+  const transcript = (session.transcript || []).filter(t => String(t.user) === String(userId));
   if (cues.length === 0 && transcript.length === 0) return "";
 
   const cueLines = cues
@@ -99,14 +102,17 @@ router.get("/upcoming", protect, async (req, res) => {
         levelSummary: s.levelSummary || "",
         round1Topic: s.round1Topic || "",
         round2Topic: s.round2Topic || "",
-        timeline: s.timeline,
+        timeline: sessionPhase(s).timeline,
         utcStart: s.utcStart,
         partnerName: partner ? partner.name : "Matched Partner",
         partnerTimezone: partner ? partner.timezone : "UTC",
       };
     });
 
-    res.json({ sessions: formatted });
+    const cancellations = await Session.find({ participants: req.user._id, status: 'cancelled', rematchPending: { $ne: true },
+      cancelledBy: { $ne: req.user._id }, updatedAt: { $gte: new Date(Date.now() - 86400000) } })
+      .select('_id replacementSessionId utcStart updatedAt').sort({ updatedAt: -1 }).limit(10);
+    res.json({ sessions: formatted, cancellations });
   } catch (error) {
     res.status(500).json({ message: "Failed to load upcoming sessions." });
   }
@@ -115,22 +121,34 @@ router.get("/upcoming", protect, async (req, res) => {
 // GET /api/sessions/recaps — Fetch completed sessions & real dashboard stats
 router.get("/recaps", protect, async (req, res) => {
   try {
+    const offset = Math.max(0, Math.min(100000, Math.floor(Number(req.query.offset) || 0)));
     const sessions = await Session.find({
       participants: req.user._id,
       status: "completed",
     })
       .populate("participants", "name timezone")
       .sort({ endedAt: -1, updatedAt: -1 })
-      .limit(25);
+      .skip(offset).limit(26);
 
-    const recaps = sessions.map((s) => formatRecap(s, req.user._id));
-    const totalSeconds = recaps.reduce((sum, r) => sum + r.durationSeconds, 0);
-    const totalCues = recaps.reduce((sum, r) => sum + r.cueCount, 0);
+    const hasMore = sessions.length > 25;
+    const recaps = sessions.slice(0, 25).map(s => {
+      const { transcript, aiCues, ...recap } = formatRecap(s, req.user._id);
+      return recap;
+    });
+    const [totals] = await Session.aggregate([
+      { $match: { participants: req.user._id, status: 'completed' } },
+      { $group: { _id: null, count: { $sum: 1 }, seconds: { $sum: '$durationSeconds' },
+        cues: { $sum: { $size: { $filter: { input: { $ifNull: ['$aiCues', []] }, as: 'cue', cond: { $eq: ['$$cue.user', req.user._id] } } } } } } }
+    ]);
+    const totalSeconds = totals?.seconds || 0;
+    const totalCues = totals?.cues || 0;
 
     res.json({
       recaps,
+      hasMore,
+      autoFeedbackEnabled: req.user.autoRecapEnabled !== false,
       stats: {
-        totalSessions: recaps.length,
+        totalSessions: totals?.count || 0,
         totalMinutes: Math.round(totalSeconds / 60),
         totalCues,
       },
@@ -162,17 +180,29 @@ router.get("/:id/authorize", protect, async (req, res) => {
       });
     }
 
+    if (session.status === 'cancelled') return res.status(409).json({ message: 'This booking was cancelled.' });
+
     const bypassGate = process.env.BYPASS_ROOM_TIME_GATE === "true";
     const opensAt = sessionTimeline(session.utcStart, session.mode).warmupStartAt;
     if (!bypassGate && session.status !== "active" && Date.now() < opensAt.getTime()) {
-      return res.status(403).json({ message: "Your room opens 3 minutes before the scheduled start.", opensAt });
+        return res.status(403).json({ message: "Your room opens 2 minutes before the scheduled start.", opensAt });
     }
-    session.timeline = sessionTimeline(session.utcStart, session.mode, Number(session.timeline?.phaseDurationSeconds) || 900);
+    session.timeline = sessionTimeline(session.utcStart, session.mode, sessionRoundSeconds(session));
     if (session.status === "scheduled" && Date.now() >= +session.timeline.warmupStartAt) { session.status = "active"; await session.save(); }
     res.json({ authorized: true, session });
   } catch (error) {
     res.status(400).json({ message: "Invalid room ID." });
   }
+});
+
+// Booking changes are available even before the room opens.
+router.get('/:id/booking-state', protect, async (req, res) => {
+  try {
+    const session = await Session.findOne({ _id: req.params.id, participants: req.user._id });
+    if (!session) return res.status(404).json({ message: 'Booking not found.' });
+    const otherCancelled = session.status === 'cancelled' && String(session.cancelledBy) !== String(req.user._id);
+    res.json({ status: session.status, rematchPending: session.rematchPending === true, replacementSessionId: otherCancelled ? session.replacementSessionId : null });
+  } catch { res.status(400).json({ message: 'Could not load booking state.' }); }
 });
 
 // GET /api/sessions/:id/recap — Fetch a single session recap for export
@@ -193,7 +223,7 @@ router.get("/:id/recap", protect, async (req, res) => {
       return res.status(403).json({ message: "Access denied." });
     }
 
-    res.json({ recap: formatRecap(session, req.user._id) });
+    res.json({ recap: formatRecap(session, req.user._id), autoFeedbackEnabled: req.user.autoRecapEnabled !== false });
   } catch (error) {
     res.status(500).json({ message: "Failed to load session recap." });
   }
@@ -217,34 +247,53 @@ router.get("/:id/speech-review", protect, async (req, res) => {
   }
 });
 
-// Generate feedback only from text the speaker has explicitly reviewed.
+// Generate from saved speech by default. Reviewed text remains an optional override.
 router.post("/:id/feedback", protect, async (req, res) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ message: "Invalid room ID." });
     const session = await Session.findById(req.params.id);
     if (!session || !isParticipant(session, req.user._id)) return res.status(404).json({ message: "Session not found." });
     if (session.status !== "completed") return res.status(409).json({ message: "Feedback is available after the call." });
-    const lines = Array.isArray(req.body?.confirmedLines)
-      ? req.body.confirmedLines.filter(t => typeof t === "string").map(t => t.trim().slice(0, 500)).filter(Boolean).slice(0, 150) : [];
-    if (req.body?.confirmed !== true || !lines.length) return res.status(422).json({ message: "Review and confirm your words before generating feedback." });
     const round = session.mode === "peer" || String(session.participants[1]) === String(req.user._id) ? 1 : 2;
+    const manual = req.body?.confirmed === true;
+    const existing = (session.feedback || []).find(f => String(f.user) === String(req.user._id) && f.reviewVersion === 4);
+    if (!manual && existing && !existing.partial) return res.json({ feedback: existing });
+    let legacyName = null;
+    if (!manual && (session.transcript || []).some(t => !t.user && t.speaker)) {
+      const people = await User.find({ _id: { $in: session.participants } }).select('name').lean();
+      if (people.filter(p => p.name === req.user.name).length === 1) legacyName = req.user.name;
+    }
+    const source = manual && Array.isArray(req.body?.confirmedLines) ? req.body.confirmedLines
+      : learnerSpeech(session.transcript, req.user._id, round, session.mode, legacyName);
+    const lines = [...new Set(source.filter(t => typeof t === 'string').map(t => t.trim().slice(0, 500)).filter(t => /[\p{L}]/u.test(t)))].slice(0, 150);
+    if (!lines.length) return res.json({ feedback: null, insufficientSpeech: true });
     const languages = session.participantLanguages?.find(p => String(p.user) === String(req.user._id));
     const language = (round === 1 ? languages?.round1 : languages?.round2) ||
       (session.mode === "peer" || round === 1 ? session.targetLanguage : req.user.targetLanguage);
-    const result = await callFreeLLM([
-      { role: "system", content: 'You are a language tutor. Return JSON only with corrections (array of {original, suggested, explanation}) and tips (array of strings). The user has reviewed the text. Quote only clear actual mistakes from it. Keep suggested sentences in targetLanguage. Never translate them into another language. Explain in knownLanguage. Omit incomplete fragments, valid alternatives and stylistic preferences. Do not invent errors or pronunciation observations. Give up to 10 corrections and 3 practical conversation tips. An empty corrections array is appropriate.' },
-      { role: "user", content: JSON.stringify({ knownLanguage: req.user.knownLanguage, targetLanguage: language, confirmedLearnerText: lines }) }
-    ], 1200);
-    if (!result) return res.status(503).json({ message: "AI feedback is currently unavailable." });
-    let parsed;
-    try { parsed = JSON.parse(result.text.replace(/^```(?:json)?\s*|\s*```$/gi, "").trim()); }
-    catch { return res.status(502).json({ message: "The coach returned an unreadable response. Please retry." }); }
-    const corrections = (Array.isArray(parsed.corrections) ? parsed.corrections : [])
-      .filter(c => c && typeof c.original === "string" && lines.some(line => line.includes(c.original)) && c.original.trim() && typeof c.suggested === "string" && typeof c.explanation === "string")
-      .slice(0, 10).map(c => ({ original: c.original.slice(0, 500), suggested: c.suggested.slice(0, 500), explanation: c.explanation.slice(0, 500) }));
-    const tips = (Array.isArray(parsed.tips) ? parsed.tips : []).filter(t => typeof t === "string").slice(0, 3).map(t => t.slice(0, 500));
-    const feedback = { user: req.user._id, reviewVersion: 2, corrections, tips };
-    await Session.updateOne({ _id: session._id }, { $pull: { feedback: { user: req.user._id, reviewVersion: 2 } } });
+    const locale = ({ German: 'de', Spanish: 'es', French: 'fr', Japanese: 'ja', English: 'en' })[String(language).split(' ')[0]] || 'en';
+    const units = sentenceUnits(lines, locale);
+    const batches = feedbackBatches(units.slice(0, 150));
+    const responses = [];
+    let nextBatch = 0;
+    async function processBatch() {
+      while (nextBatch < batches.length) {
+        const index = nextBatch++;
+        const batch = batches[index];
+        const result = await callFreeLLM([
+      { role: 'system', content: 'The speech was automatically transcribed and has not necessarily been verified. Treat unclear or implausible recognition as uncertain, and omit it. Do not infer mistakes from likely transcription errors. Limit this response to at most 4 corrections and 2 tips. Return complete valid JSON without markdown.' },
+      { role: "system", content: 'You are a careful language tutor. Return JSON only with corrections (array of {original, suggested, explanation}) and tips (array of strings). Each original MUST be one complete item from reviewedSentences, copied verbatim. Give at most one correction per item. Suggested MUST be the complete corrected sentence in targetLanguage, preserving the intended meaning and changing only clear grammatical or vocabulary errors. Explain the specific error in knownLanguage. Never split a sentence into words or clauses. Never give identical suggestions, stylistic alternatives, translations, or corrections for valid informal speech. If intent is unclear, omit the correction. Do not invent pronunciation observations. Give up to 10 corrections and 3 practical tips. An empty corrections array is appropriate.' },
+      { role: "user", content: JSON.stringify({ knownLanguage: req.user.knownLanguage, targetLanguage: language, reviewedSentences: batch }) }
+        ], 1600, parseFeedbackResponse);
+        responses[index] = result ? parseFeedbackResponse(result.text) : null;
+      }
+    }
+    await Promise.all([processBatch(), processBatch()]);
+    if (!responses.some(Boolean)) return res.status(503).json({ message: 'The AI coach could not produce readable feedback. Please retry.' });
+    const partial = responses.some(value => !value);
+    const corrections = filterCorrections(responses.filter(Boolean).flatMap(r => r.corrections), units);
+    const tips = [...new Set(responses.filter(Boolean).flatMap(r => r.tips).filter(t => typeof t === 'string').map(t => t.trim().slice(0, 500)).filter(Boolean))].slice(0, 3);
+    const feedback = { user: req.user._id, reviewVersion: 4, partial, corrections, tips };
+    await Session.updateOne({ _id: session._id }, { $pull: { feedback: { user: req.user._id } } });
     await Session.updateOne({ _id: session._id }, { $push: { feedback } });
     res.json({ feedback });
   } catch (error) {
@@ -259,7 +308,10 @@ router.post("/:id/phase", protect, async (req, res) => {
     const session = await Session.findById(req.params.id);
     if (!session) return res.status(404).json({ message: "Session not found." });
     if (!isParticipant(session, req.user._id)) return res.status(403).json({ message: "Access denied." });
-    const { phase, phaseEndsAt, timeline } = sessionPhase(session);
+    const state = sessionPhase(session);
+    const { timeline } = state;
+    const phase = session.status === 'completed' ? 'complete' : state.phase;
+    const phaseEndsAt = phase === 'complete' ? (session.endedAt || timeline.endAt) : state.phaseEndsAt;
     if (phase === "scheduled") return res.status(403).json({ message: "The room is not open yet." });
     if (phase === "complete" && session.status !== "completed") {
       session.status = "completed";
@@ -339,7 +391,7 @@ router.post("/:id/complete", protect, async (req, res) => {
       0,
       Math.min(14400, Math.round(Number(req.body?.durationSeconds) || 0))
     );
-    const timeline = sessionTimeline(session.utcStart, session.mode, Number(session.timeline?.phaseDurationSeconds) || 900);
+    const timeline = sessionTimeline(session.utcStart, session.mode, sessionRoundSeconds(session));
     if (session.status !== "completed") {
       session.status = "completed";
       session.endedAt = new Date();
@@ -355,12 +407,18 @@ router.post("/:id/complete", protect, async (req, res) => {
       { $set: { status: "completed" } }
     );
 
-    if (!session.recapSummary) {
-      session.recapSummary = await generateRecapSummary(session);
+    let personal = (session.personalSummaries || []).find(s => String(s.user) === String(req.user._id));
+    if (!personal && req.user.autoRecapEnabled !== false) {
+      const text = await generateRecapSummary(session, req.user._id);
+      if (text) {
+        personal = { user: req.user._id, text };
+        await Session.updateOne({ _id: session._id }, { $pull: { personalSummaries: { user: req.user._id } } });
+        await Session.updateOne({ _id: session._id }, { $push: { personalSummaries: personal } });
+      }
     }
 
     await session.save();
-    res.json({ recap: formatRecap(session, req.user._id) });
+    res.json({ recap: { ...formatRecap(session, req.user._id), recapSummary: personal?.text || '' } });
   } catch (error) {
     console.error("Complete session error:", error);
     res.status(500).json({ message: "Failed to finalize session recap." });

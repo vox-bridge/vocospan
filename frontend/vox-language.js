@@ -5,6 +5,31 @@
   const attributes = new WeakMap();
   const storageKey = 'vocospan-website-language';
   let language = 'en';
+  let profileReady = false;
+  let syncing = Promise.resolve();
+  function saveLanguage(code) {
+    if (!profileReady || !window.apiFetch) return;
+    syncing = syncing.catch(() => {}).then(() => window.apiFetch('/profile', {
+      method: 'PATCH', body: JSON.stringify({ websiteLanguage: code })
+    })).catch(() => {});
+  }
+  async function loadProfileLanguage() {
+    if (window.parent !== window || !window.apiFetch || !window.currentUser || profileReady) return;
+    const before = language;
+    try {
+      const { user } = await window.apiFetch('/profile');
+      profileReady = true;
+      let pending = null;
+      try { pending = sessionStorage.getItem('vocospan-pending-language'); sessionStorage.removeItem('vocospan-pending-language'); } catch {}
+      if (pending || language !== before) saveLanguage(language);
+      else if (languages.some(([code]) => code === user?.websiteLanguage)) {
+        language = user.websiteLanguage;
+        try { localStorage.setItem(storageKey, language); } catch {}
+        apply();
+      }
+    } catch {}
+  }
+  window.addEventListener('vocospan-user-ready', loadProfileLanguage);
   try { language = localStorage.getItem(storageKey) || 'en'; } catch {}
   if (!languages.some(([code]) => code === language)) language = 'en';
   const column = () => languages.findIndex(([code]) => code === language);
@@ -54,6 +79,10 @@
     if (!languages.some(([id]) => id === code)) return;
     language = code;
     try { localStorage.setItem(storageKey, code); } catch {}
+    if (window.parent === window) {
+      if (profileReady) saveLanguage(code);
+      else { try { sessionStorage.setItem('vocospan-pending-language', code); } catch {} }
+    }
     apply();
     window.dispatchEvent(new CustomEvent('vocospan-language-change', { detail: code }));
     document.querySelectorAll('iframe').forEach(frame => {
@@ -94,4 +123,5 @@
       else m.addedNodes.forEach(localize);
     });
   }).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['placeholder', 'aria-label', 'title'] });
+  if (window.currentUser) loadProfileLanguage();
 })();

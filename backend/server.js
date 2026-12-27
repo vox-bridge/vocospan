@@ -1,4 +1,5 @@
-const { sessionTimeline } = require("./sessionTimeline");
+const { sessionTimeline, sessionRoundSeconds } = require("./sessionTimeline");
+const { reconcileExpiredSessions } = require('./sessionReconciliation');
 require("dotenv").config();
 const http = require("http");
 const express = require("express");
@@ -156,7 +157,7 @@ io.on("connection", (socket) => {
         return;
       }
 
-      if (session.status === "completed") {
+      if (session.status === "completed" || session.status === 'cancelled') {
         socket.emit("room-error", {
           message: "This speaking session has already ended.",
         });
@@ -164,7 +165,7 @@ io.on("connection", (socket) => {
       }
 
       const bypassGate = process.env.BYPASS_ROOM_TIME_GATE === "true";
-      const roomTimeline = sessionTimeline(session.utcStart, session.mode, Number(session.timeline?.phaseDurationSeconds) || 900);
+      const roomTimeline = sessionTimeline(session.utcStart, session.mode, sessionRoundSeconds(session));
       const gateAt = roomTimeline.warmupStartAt;
       if (!bypassGate && session.status !== "active" && Date.now() < gateAt.getTime()) {
         socket.emit("room-error", { message: `Your room opens in ${Math.ceil((gateAt.getTime() - Date.now()) / 60000)} minutes.` });
@@ -266,7 +267,7 @@ io.on("connection", (socket) => {
         acknowledge({ ok: true, alreadyEnded: true });
         return;
       }
-      const timeline = sessionTimeline(currentSession.utcStart, currentSession.mode, Number(currentSession.timeline?.phaseDurationSeconds) || 900);
+      const timeline = sessionTimeline(currentSession.utcStart, currentSession.mode, sessionRoundSeconds(currentSession));
       const update = {
         status: "completed",
         endedAt: new Date(),
@@ -333,4 +334,7 @@ io.on("connection", (socket) => {
 const PORT = process.env.PORT || 5000;
 server.listen(PORT, () => {
   console.log(`Vocospan backend + Socket.io running on http://localhost:${PORT}`);
+  const reconcile = () => reconcileExpiredSessions().catch(error => console.warn('Session reconciliation failed:', error.message));
+  reconcile();
+  setInterval(reconcile, 60000).unref();
 });

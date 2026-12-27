@@ -74,7 +74,7 @@
     @keyframes preview-caret { 50% { opacity:0; } }
     .preview-cue p { opacity:0; transition:opacity .3s ease; }
     body.is-hint-complete .preview-cue p { opacity:1; }
-    body.is-hint-pressed #manualWhisperBtn, body.is-pdf-pressed #roomSummaryView button:nth-of-type(2),
+    body.is-hint-pressed #manualWhisperBtn, body.is-pdf-pressed #roomSummaryView [data-preview-pdf],
     body.is-join-pressed #readyToJoinList button { filter:brightness(.85); transform:scale(.97); }
     body[data-step="2"] #roomUserWave .wave-bar,
     body[data-step="3"] #roomUserWave .wave-bar { animation:preview-wave .7s ease-in-out infinite alternate; }

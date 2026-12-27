@@ -64,7 +64,7 @@
       at(420, () => point(Math.min(W-18, x+85), Math.min(H-18, y+55), false));
       at(1050, () => point(x, y, false));
       at(1450, () => { point(x, y, true); api.press(index); });
-      if (index === 1) at(1850, () => { api.show(2, dark); cursor.style.opacity = '0'; });
+      if (index === 1) at(1850, () => { cursor.style.opacity = '0'; });
       if (index === 3) {
         at(1900, () => {
           cursor.style.opacity = '0';

@@ -1,5 +1,13 @@
 // English source text followed by German, Spanish, French and Japanese.
 window.VoxLanguageStrings = [
+  ["Speech review","Sprachprüfung","Revisión de voz","Vérification des paroles","発言の確認"],
+  ["Check individual sentences before generating feedback. Edit anything misheard or remove speech you didn’t say.","Prüfe einzelne Sätze vor dem Feedback. Korrigiere falsch erkannte Aussagen oder entferne Aussagen, die du nicht gemacht hast.","Revisa cada frase antes de generar comentarios. Corrige lo mal reconocido o elimina lo que no dijiste.","Vérifiez chaque phrase avant de générer les commentaires. Corrigez les erreurs de transcription ou supprimez les paroles non prononcées.","フィードバックを生成する前に各文を確認してください。誤認識は編集し、話していない内容は削除できます。"],
+  ["Edit sentence","Satz bearbeiten","Editar frase","Modifier la phrase","文を編集"],
+  ["Remove sentence","Satz entfernen","Eliminar frase","Supprimer la phrase","文を削除"],
+  ["Sentence removed","Satz entfernt","Frase eliminada","Phrase supprimée","文を削除しました"],
+  ["Undo","Rückgängig","Deshacer","Annuler la suppression","元に戻す"],
+  ["Save","Speichern","Guardar","Enregistrer","保存"],
+  ["No speech was captured for this session.","Für diese Sitzung wurde keine Sprache erfasst.","No se capturó voz en esta sesión.","Aucune parole n’a été capturée pour cette session.","このセッションでは発言が記録されていません。"],
   ["Website language","Website-Sprache","Idioma del sitio","Langue du site","サイトの言語"],
   ["Get Started","Loslegen","Empezar","Commencer","始める"],
   ["Introduction","Einführung","Introducción","Introduction","紹介"],
