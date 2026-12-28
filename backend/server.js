@@ -206,6 +206,7 @@ io.on("connection", (socket) => {
 
       await socket.join(roomId);
       socket.data.sessionId = roomId;
+      await Session.updateOne({ _id: session._id }, { $addToSet: { joinedUsers: socket.data.userId } });
 
       if (activePeers.length >= 1 && session.status === "scheduled") {
         session.status = "active";
@@ -269,7 +270,7 @@ io.on("connection", (socket) => {
       }
       const timeline = sessionTimeline(currentSession.utcStart, currentSession.mode, sessionRoundSeconds(currentSession));
       const update = {
-        status: "completed",
+        status: currentSession.attendanceTracked && currentSession.joinedUsers.length < 2 ? "cancelled" : "completed",
         endedAt: new Date(),
         durationSeconds: Math.max(0, Math.round((Math.min(Date.now(), +timeline.endAt) - +timeline.warmupStartAt) / 1000)),
       };
@@ -285,7 +286,7 @@ io.on("connection", (socket) => {
             utcStart: session.utcStart,
             status: "matched",
           },
-          { $set: { status: "completed" } }
+          { $set: { status: update.status } }
         );
       }
     } catch (err) {

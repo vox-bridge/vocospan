@@ -4,7 +4,7 @@ const { fallbackTopic, generateTopics } = require('../backend/sessionTopics');
 
 test('fallback topics match the language and level', () => {
   const topic = fallbackTopic('German (Deutsch)', 'A1');
-  assert.match(topic, /Beschreibe|Erzähle/);
+  assert.match(topic, /Beschreibe|Erzähle|Nenne|Wie ist|Was machst/);
   assert.notEqual(fallbackTopic('German (Deutsch)', 'A1', topic), topic);
   assert.notEqual(fallbackTopic('German (Deutsch)', 'C2'), topic);
 });

@@ -362,8 +362,9 @@
           const alternative = result[0];
           const clean = (alternative?.transcript || "").trim();
           // Interim text and low-confidence fragments often contain words never spoken.
-          if (!result.isFinal || !clean || (Number.isFinite(alternative?.confidence) && alternative.confidence < 0.7)) continue;
-          if (clean.split(/\s+/).length < 2 && !/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]{4}/u.test(clean)) continue;
+          if (!result.isFinal || !clean || (Number.isFinite(alternative?.confidence) && alternative.confidence < 0.5)) continue;
+          // Short answers are useful conversation context, especially at A1.
+          if (!/[\p{L}]/u.test(clean)) continue;
           latestUtterance = clean;
           transcriptQueue = transcriptQueue.then(() => saveTranscriptSnippet(clean)).catch(() => {});
           schedulePauseWhisper();
@@ -747,6 +748,10 @@
       if (leavePanel) leavePanel.classList.add("hidden");
       phaseRequestPending = true;
       window.apiFetch(`/sessions/${sessionId}/phase`, { method: "POST", body: "{}" }).then((state) => {
+        if (state.sessionStatus === 'cancelled') {
+          window.location.replace('dashboard.html');
+          return;
+        }
         const changed = state.phase !== activeSpeakingPhase || phaseLanguage !== state.language;
         showTopic(state, changed);
         if (changed) {

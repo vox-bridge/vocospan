@@ -36,6 +36,37 @@ const topics = {
     ['技術が生活習慣をどう変えるか話し合ってください。', 'チームで働く利点について議論してください。', '考え方を変えた決断について話してください。']
   ]
 };
+// Keep a wider offline pool when the topic provider is unavailable.
+const additionalTopics = {
+  English: [
+    ['Name three things in your kitchen. What are they for?', 'Describe the weather today.', 'What do you do after work or school?'],
+    ['Recommend a café and explain your choice.', 'Plan a shopping trip together.', 'Compare two hobbies you enjoy.'],
+    ['Discuss the trade-offs of remote work.', 'How should cities balance housing and green space?', 'Debate the influence of social media on friendships.']
+  ],
+  German: [
+    ['Nenne drei Dinge in deiner Küche. Wofür sind sie?', 'Wie ist das Wetter heute?', 'Was machst du nach der Arbeit oder der Schule?'],
+    ['Empfiehl ein Café und begründe deine Wahl.', 'Plant gemeinsam einen Einkauf.', 'Vergleiche zwei Hobbys, die du magst.'],
+    ['Diskutiert die Vor- und Nachteile von Homeoffice.', 'Wie sollten Städte Wohnraum und Grünflächen ausbalancieren?', 'Diskutiert den Einfluss sozialer Medien auf Freundschaften.']
+  ],
+  Spanish: [
+    ['Nombra tres cosas de tu cocina. ¿Para qué sirven?', '¿Qué tiempo hace hoy?', '¿Qué haces después del trabajo o de clase?'],
+    ['Recomienda una cafetería y explica tu elección.', 'Planeen juntos una salida de compras.', 'Compara dos aficiones que te gustan.'],
+    ['Debatan las ventajas y desventajas del teletrabajo.', '¿Cómo deberían equilibrar las ciudades la vivienda y los espacios verdes?', 'Debatan el impacto de las redes sociales en la amistad.']
+  ],
+  French: [
+    ['Nomme trois objets dans ta cuisine. À quoi servent-ils ?', 'Quel temps fait-il aujourd’hui ?', 'Que fais-tu après le travail ou les cours ?'],
+    ['Recommande un café et explique ton choix.', 'Organisez ensemble une sortie shopping.', 'Compare deux loisirs que tu aimes.'],
+    ['Discutez des avantages et inconvénients du télétravail.', 'Comment équilibrer logements et espaces verts en ville ?', 'Débattez de l’influence des réseaux sociaux sur l’amitié.']
+  ],
+  Japanese: [
+    ['台所にある物を三つ挙げて、何に使うか話してください。', '今日の天気はどうですか。', '仕事や学校の後に何をしますか。'],
+    ['おすすめのカフェとその理由を話してください。', '一緒に買い物の計画を立ててください。', '好きな趣味を二つ比べてください。'],
+    ['リモートワークの利点と欠点を話し合ってください。', '都市の住宅と緑地のバランスについて話し合ってください。', 'SNSが友情に与える影響について議論してください。']
+  ]
+};
+for (const [language, tiers] of Object.entries(additionalTopics)) {
+  tiers.forEach((items, index) => topics[language][index].push(...items));
+}
 function fallbackTopic(language, level, exclude = '') {
   const name = String(language).split(' ')[0];
   const tier = ['A1', 'A2'].includes(level) ? 0 : ['B1', 'B2'].includes(level) ? 1 : 2;

@@ -5,12 +5,13 @@ const Session = require("../models/session");
 const { sessionTimeline, bookingWindowsOverlap, WARMUP_MS } = require("../sessionTimeline");
 const { protect } = require("../middleware/authMiddleware");
 const { generateTopics, generateAITopics } = require('../sessionTopics');
+const { withBookingLease } = require('../bookingLease');
 
 const router = express.Router();
 // Serialize bookings in this server process so simultaneous requests can match.
 let bookingQueue = Promise.resolve();
 function queueBooking(work) {
-  const result = bookingQueue.then(work);
+  const result = bookingQueue.then(() => withBookingLease(work));
   bookingQueue = result.catch(() => {});
   return result;
 }
@@ -156,6 +157,7 @@ async function bookSlot(req, res) {
       const { round1Topic, round2Topic } = generateTopics(cleanTarget, mode === 'exchange' ? cleanKnown : '', sharedLevelName);
       session = await Session.create({
         roomCode,
+        attendanceTracked: true,
         mode,
         targetLanguage: cleanTarget,
         levelSummary: `${partnerSlot.levelRank === levelRank ? targetLevel : Object.keys(LEVEL_RANK).find((key) => LEVEL_RANK[key] === partnerSlot.levelRank)} ↔ ${targetLevel}${partnerSlot.levelRank === levelRank ? "" : " (Stretch)"}`,
@@ -233,10 +235,10 @@ async function bookSlot(req, res) {
     res.status(500).json({ message: error.message || "Server error while booking slot." });
   }
 }
-router.post('/', protect, (req, res) => queueBooking(() => bookSlot(req, res)));
+router.post('/', protect, (req, res, next) => queueBooking(() => bookSlot(req, res)).catch(next));
 
 // Cancel a future match, then try the remaining speaker against the same queue.
-router.post('/session/:id/cancel', protect, (req, res) => queueBooking(async () => {
+router.post('/session/:id/cancel', protect, (req, res, next) => queueBooking(async () => {
   let cancellingId = null;
   try {
     const session = await Session.findOne({ _id: req.params.id, participants: req.user._id });
@@ -272,7 +274,7 @@ router.post('/session/:id/cancel', protect, (req, res) => queueBooking(async () 
     console.error('Cancel match error:', error);
     return res.status(500).json({ message: 'Could not finish cancelling the match.' });
   }
-}));
+}).catch(next));
 
 // GET /api/slots/my
 router.get("/my", protect, async (req, res) => {

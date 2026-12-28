@@ -110,7 +110,7 @@ router.get("/upcoming", protect, async (req, res) => {
     });
 
     const cancellations = await Session.find({ participants: req.user._id, status: 'cancelled', rematchPending: { $ne: true },
-      cancelledBy: { $ne: req.user._id }, updatedAt: { $gte: new Date(Date.now() - 86400000) } })
+      cancelledBy: { $nin: [req.user._id, null] }, updatedAt: { $gte: new Date(Date.now() - 86400000) } })
       .select('_id replacementSessionId utcStart updatedAt').sort({ updatedAt: -1 }).limit(10);
     res.json({ sessions: formatted, cancellations });
   } catch (error) {
@@ -240,7 +240,9 @@ router.get("/:id/speech-review", protect, async (req, res) => {
     const languages = session.participantLanguages?.find(p => String(p.user) === String(req.user._id));
     const language = (round === 1 ? languages?.round1 : languages?.round2) ||
       (session.mode === "peer" || round === 1 ? session.targetLanguage : req.user.targetLanguage);
-    const lines = (session.transcript || []).filter(t => String(t.user) === String(req.user._id) && t.round === round).map(t => t.text).filter(Boolean);
+    const people = await User.find({ _id: { $in: session.participants } }).select('name').lean();
+    const legacyName = people.filter(p => p.name === req.user.name).length === 1 ? req.user.name : null;
+    const lines = learnerSpeech(session.transcript, req.user._id, round, session.mode, legacyName);
     res.json({ lines, language });
   } catch {
     res.status(500).json({ message: "Could not load speech review." });
@@ -312,12 +314,13 @@ router.post("/:id/phase", protect, async (req, res) => {
     const { timeline } = state;
     const phase = session.status === 'completed' ? 'complete' : state.phase;
     const phaseEndsAt = phase === 'complete' ? (session.endedAt || timeline.endAt) : state.phaseEndsAt;
+    if (session.status === 'cancelled') return res.status(409).json({ message: 'This session was cancelled or did not take place.' });
     if (phase === "scheduled") return res.status(403).json({ message: "The room is not open yet." });
     if (phase === "complete" && session.status !== "completed") {
-      session.status = "completed";
+      session.status = session.attendanceTracked && session.joinedUsers.length < 2 ? 'cancelled' : 'completed';
       session.endedAt = timeline.endAt;
       session.durationSeconds = Math.round((+timeline.endAt - +timeline.warmupStartAt) / 1000);
-      await Slot.updateMany({ sessionId: session._id }, { $set: { status: "completed" } });
+      await Slot.updateMany({ sessionId: session._id }, { $set: { status: session.status } });
       await session.save();
     } else if (session.status === "scheduled") {
       session.status = "active";
@@ -385,6 +388,13 @@ router.post("/:id/complete", protect, async (req, res) => {
     }
     if (!isParticipant(session, req.user._id)) {
       return res.status(403).json({ message: "Access denied." });
+    }
+
+    if (session.status === 'cancelled') return res.status(409).json({ message: 'This session was cancelled.' });
+    if (session.attendanceTracked && session.joinedUsers.length < 2) {
+      await Session.updateOne({ _id: session._id }, { $set: { status: 'cancelled', endedAt: new Date() } });
+      await Slot.updateMany({ sessionId: session._id }, { $set: { status: 'cancelled' } });
+      return res.status(409).json({ message: 'Both speakers did not join this session.' });
     }
 
     const reportedDuration = Math.max(
