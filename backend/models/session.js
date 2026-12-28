@@ -52,6 +52,8 @@ const sessionSchema = new mongoose.Schema(
     cancelledBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     replacementSessionId: { type: mongoose.Schema.Types.ObjectId, ref: 'Session', default: null },
     rematchPending: { type: Boolean, default: false },
+    attendanceTracked: { type: Boolean, default: false },
+    joinedUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
     durationSeconds: {
       type: Number,
       default: 0,
